@@ -1,0 +1,251 @@
+{
+  "entities": {
+    "GiftCard": {
+      "title": "GiftCard",
+      "description": "A Taiwan gift card, store commodity card, or e-voucher stored in a user's wallet.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "brandId": {
+          "type": "string",
+          "description": "Normalized Taiwan merchant identifier (e.g., seven_eleven, family_mart, px_mart, carrefour, starbucks, other)."
+        },
+        "brandName": {
+          "type": "string",
+          "description": "Display name of the Taiwan merchant or issuer."
+        },
+        "title": {
+          "type": "string",
+          "description": "Card title or denomination label."
+        },
+        "cardNumber": {
+          "type": "string",
+          "description": "Primary barcode number, QR payload, or voucher redemption code."
+        },
+        "pinCode": {
+          "type": "string",
+          "description": "Optional verification PIN or password printed alongside the voucher."
+        },
+        "barcodeFormat": {
+          "type": "string",
+          "enum": ["CODE_128", "QR_CODE", "EAN_13", "CODE_39", "NONE"],
+          "description": "Barcode rendering format for checkout display."
+        },
+        "initialBalance": {
+          "type": "integer",
+          "description": "Original face value in New Taiwan Dollars (NT$)."
+        },
+        "remainingBalance": {
+          "type": "integer",
+          "description": "Current remaining balance in New Taiwan Dollars (NT$)."
+        },
+        "sourcePlatform": {
+          "type": "string",
+          "enum": ["manual", "camera_scan", "screenshot", "sms", "momo", "shopee", "pchome", "line_gift", "edenred", "other"],
+          "description": "Where the card was imported or purchased from."
+        },
+        "sourceUrl": {
+          "type": "string",
+          "description": "Optional e-voucher link extracted from SMS or platform order."
+        },
+        "expiresAtMillis": {
+          "type": "integer",
+          "description": "Expiration timestamp in UTC milliseconds; 0 indicates no expiration date."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ACTIVE", "DEPLETED", "ARCHIVED"],
+          "description": "Current lifecycle status of the gift card."
+        },
+        "pinned": {
+          "type": "boolean",
+          "description": "Whether the card is pinned to the top for quick checkout access."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional user notes or original SMS snippet."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() upon creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() upon creation and updates."
+        }
+      },
+      "required": [
+        "userId",
+        "brandId",
+        "brandName",
+        "title",
+        "cardNumber",
+        "pinCode",
+        "barcodeFormat",
+        "initialBalance",
+        "remainingBalance",
+        "sourcePlatform",
+        "sourceUrl",
+        "expiresAtMillis",
+        "status",
+        "pinned",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CardTransaction": {
+      "title": "CardTransaction",
+      "description": "An append-only balance change or redemption log entry for a gift card.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "cardId": {
+          "type": "string",
+          "description": "Parent GiftCard document ID."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["SPEND", "ADJUST", "TOP_UP"],
+          "description": "Type of balance change."
+        },
+        "amount": {
+          "type": "integer",
+          "description": "Transaction amount in NT$."
+        },
+        "balanceAfter": {
+          "type": "integer",
+          "description": "Remaining balance in NT$ immediately after this transaction."
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional store branch or purchase note."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "cardId",
+        "type",
+        "amount",
+        "balanceAfter",
+        "note",
+        "createdAt"
+      ]
+    },
+    "ShareLog": {
+      "title": "ShareLog",
+      "description": "An immutable, append-only audit log recorded whenever a gift card is shared with a friend or family member to prevent balance or handoff disputes.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "cardId": {
+          "type": "string",
+          "description": "Parent GiftCard document ID."
+        },
+        "cardTitle": {
+          "type": "string",
+          "description": "Snapshot of card title at the moment of sharing."
+        },
+        "brandName": {
+          "type": "string",
+          "description": "Snapshot of merchant brand name at the moment of sharing."
+        },
+        "receiptCode": {
+          "type": "string",
+          "description": "Unique human-readable dispute proof reference code (e.g., SHR-20261201-A7F3)."
+        },
+        "recipientName": {
+          "type": "string",
+          "description": "Name or nickname of the recipient."
+        },
+        "recipientContact": {
+          "type": "string",
+          "description": "Optional recipient contact info (LINE name, phone, email)."
+        },
+        "channel": {
+          "type": "string",
+          "enum": ["LINE", "SMS", "MESSENGER", "EMAIL", "IN_PERSON", "OTHER"],
+          "description": "Channel used to share the voucher."
+        },
+        "sharedScope": {
+          "type": "string",
+          "enum": ["FULL_TRANSFER", "CO_USE", "LINK_ONLY"],
+          "description": "Whether the card was transferred outright, co-used, or link-only."
+        },
+        "balanceAtShare": {
+          "type": "integer",
+          "description": "Remaining balance in NT$ snapshot at the exact time of sharing."
+        },
+        "includedPin": {
+          "type": "boolean",
+          "description": "Whether the verification PIN was included in the shared content."
+        },
+        "cardNumberMasked": {
+          "type": "string",
+          "description": "Masked card number snapshot for audit reference."
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional memo or occasion note."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Authoritative server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "cardId",
+        "cardTitle",
+        "brandName",
+        "receiptCode",
+        "recipientName",
+        "recipientContact",
+        "channel",
+        "sharedScope",
+        "balanceAtShare",
+        "includedPin",
+        "cardNumberMasked",
+        "note",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/cards/{cardId}": {
+      "schema": {
+        "$ref": "#/entities/GiftCard"
+      },
+      "description": "User-scoped collection of Taiwan gift cards and e-vouchers."
+    },
+    "/users/{userId}/cards/{cardId}/transactions/{transactionId}": {
+      "schema": {
+        "$ref": "#/entities/CardTransaction"
+      },
+      "description": "User-scoped balance usage and adjustment history for each gift card."
+    },
+    "/users/{userId}/cards/{cardId}/share_logs/{logId}": {
+      "schema": {
+        "$ref": "#/entities/ShareLog"
+      },
+      "description": "Immutable, append-only audit trail for gift card sharing and transfers to prevent disputes."
+    }
+  }
+}

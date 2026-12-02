@@ -1,0 +1,149 @@
+package com.example.data.model
+
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+
+enum class ShareChannel(val code: String, val label: String) {
+    LINE("LINE", "LINE"),
+    SMS("SMS", "簡訊"),
+    MESSENGER("MESSENGER", "Messenger"),
+    EMAIL("EMAIL", "Email"),
+    IN_PERSON("IN_PERSON", "當面出示"),
+    OTHER("OTHER", "其他方式");
+
+    companion object {
+        fun fromCode(raw: String): ShareChannel =
+            entries.firstOrNull { it.code == raw } ?: OTHER
+    }
+}
+
+enum class ShareScope(val code: String, val label: String, val description: String) {
+    FULL_TRANSFER("FULL_TRANSFER", "轉贈移交", "將卡片完整轉交給對方使用"),
+    CO_USE("CO_USE", "共同使用", "與親友共享條碼餘額，各自扣抵"),
+    LINK_ONLY("LINK_ONLY", "僅分享連結", "只傳送原電子票券網址");
+
+    companion object {
+        fun fromCode(raw: String): ShareScope =
+            entries.firstOrNull { it.code == raw } ?: FULL_TRANSFER
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class GiftCard(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val brandId: String = "other",
+    val brandName: String = "",
+    val title: String = "",
+    val cardNumber: String = "",
+    val pinCode: String = "",
+    val barcodeFormat: String = BarcodeFormatOption.CODE_128.code,
+    val initialBalance: Long = 0L,
+    val remainingBalance: Long = 0L,
+    val sourcePlatform: String = SourcePlatformOption.MANUAL.code,
+    val sourceUrl: String = "",
+    val expiresAtMillis: Long = 0L,
+    val status: String = CardStatus.ACTIVE.code,
+    val pinned: Boolean = false,
+    val notes: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val cardStatus: CardStatus
+        get() = CardStatus.fromCode(status)
+
+    val formatOption: BarcodeFormatOption
+        get() = BarcodeFormatOption.fromCode(barcodeFormat)
+
+    val platformOption: SourcePlatformOption
+        get() = SourcePlatformOption.fromCode(sourcePlatform)
+
+    val brand: TaiwanBrand
+        get() = TaiwanBrandCatalog.byId(brandId)
+
+    fun maskedCardNumber(): String = if (cardNumber.length > 8) {
+        "${cardNumber.take(4)} •••• ${cardNumber.takeLast(4)}"
+    } else {
+        cardNumber
+    }
+
+    fun daysUntilExpiry(nowMillis: Long = System.currentTimeMillis()): Long? {
+        if (expiresAtMillis <= 0L) return null
+        val diff = expiresAtMillis - nowMillis
+        return if (diff >= 0L) (diff + 86_399_999L) / 86_400_000L else diff / 86_400_000L
+    }
+
+    fun isExpired(nowMillis: Long = System.currentTimeMillis()): Boolean =
+        expiresAtMillis > 0L && expiresAtMillis < nowMillis
+
+    fun isExpiringSoon(withinDays: Long = 30L, nowMillis: Long = System.currentTimeMillis()): Boolean {
+        val days = daysUntilExpiry(nowMillis) ?: return false
+        return days in 0..withinDays && cardStatus == CardStatus.ACTIVE
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class CardTransaction(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val cardId: String = "",
+    val type: String = TransactionType.SPEND.code,
+    val amount: Long = 0L,
+    val balanceAfter: Long = 0L,
+    val note: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+) {
+    val transactionType: TransactionType
+        get() = TransactionType.fromCode(type)
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ShareLog(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val cardId: String = "",
+    val cardTitle: String = "",
+    val brandName: String = "",
+    val receiptCode: String = "",
+    val recipientName: String = "",
+    val recipientContact: String = "",
+    val channel: String = ShareChannel.LINE.code,
+    val sharedScope: String = ShareScope.FULL_TRANSFER.code,
+    val balanceAtShare: Long = 0L,
+    val includedPin: Boolean = false,
+    val cardNumberMasked: String = "",
+    val note: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+) {
+    val shareChannel: ShareChannel
+        get() = ShareChannel.fromCode(channel)
+
+    val shareScope: ShareScope
+        get() = ShareScope.fromCode(sharedScope)
+}
+
+data class ParsedVoucherDraft(
+    val brandId: String = "seven_eleven",
+    val brandName: String = "7-ELEVEN",
+    val title: String = "",
+    val cardNumber: String = "",
+    val pinCode: String = "",
+    val barcodeFormat: BarcodeFormatOption = BarcodeFormatOption.CODE_128,
+    val amount: Long = 0L,
+    val sourcePlatform: SourcePlatformOption = SourcePlatformOption.MANUAL,
+    val sourceUrl: String = "",
+    val expiresAtMillis: Long = 0L,
+    val notes: String = ""
+)
+
+sealed interface UiState<out T> {
+    data object Loading : UiState<Nothing>
+    data class Success<T>(val data: T) : UiState<T>
+    data class Error(val message: String) : UiState<Nothing>
+}

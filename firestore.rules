@@ -1,0 +1,192 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny all access by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidBarcodeFormat(fmt) {
+      return fmt in ['CODE_128', 'QR_CODE', 'EAN_13', 'CODE_39', 'NONE'];
+    }
+
+    function isValidSourcePlatform(src) {
+      return src in ['manual', 'camera_scan', 'screenshot', 'sms', 'momo', 'shopee', 'pchome', 'line_gift', 'edenred', 'other'];
+    }
+
+    function isValidCardStatus(status) {
+      return status in ['ACTIVE', 'DEPLETED', 'ARCHIVED'];
+    }
+
+    function isValidTransactionType(txType) {
+      return txType in ['SPEND', 'ADJUST', 'TOP_UP'];
+    }
+
+    function isValidShareChannel(ch) {
+      return ch in ['LINE', 'SMS', 'MESSENGER', 'EMAIL', 'IN_PERSON', 'OTHER'];
+    }
+
+    function isValidShareScope(scope) {
+      return scope in ['FULL_TRANSFER', 'CO_USE', 'LINK_ONLY'];
+    }
+
+    function isValidGiftCard(data, userId) {
+      return data.keys().hasAll([
+               'userId', 'brandId', 'brandName', 'title', 'cardNumber', 'pinCode',
+               'barcodeFormat', 'initialBalance', 'remainingBalance', 'sourcePlatform',
+               'sourceUrl', 'expiresAtMillis', 'status', 'pinned', 'notes',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'brandId', 'brandName', 'title', 'cardNumber', 'pinCode',
+               'barcodeFormat', 'initialBalance', 'remainingBalance', 'sourcePlatform',
+               'sourceUrl', 'expiresAtMillis', 'status', 'pinned', 'notes',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+             data.brandId is string && data.brandId.size() >= 1 && data.brandId.size() <= 40 &&
+             data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 80 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.cardNumber is string && data.cardNumber.size() >= 1 && data.cardNumber.size() <= 120 &&
+             data.pinCode is string && data.pinCode.size() <= 60 &&
+             data.barcodeFormat is string && isValidBarcodeFormat(data.barcodeFormat) &&
+             data.initialBalance is int && data.initialBalance >= 0 && data.initialBalance <= 10000000 &&
+             data.remainingBalance is int && data.remainingBalance >= 0 && data.remainingBalance <= 10000000 &&
+             data.sourcePlatform is string && isValidSourcePlatform(data.sourcePlatform) &&
+             data.sourceUrl is string && data.sourceUrl.size() <= 500 &&
+             data.expiresAtMillis is int && data.expiresAtMillis >= 0 && data.expiresAtMillis <= 4102444800000 &&
+             data.status is string && isValidCardStatus(data.status) &&
+             data.pinned is bool &&
+             data.notes is string && data.notes.size() <= 500 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTransaction(data, userId, cardId) {
+      return data.keys().hasAll([
+               'userId', 'cardId', 'type', 'amount', 'balanceAfter', 'note', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'cardId', 'type', 'amount', 'balanceAfter', 'note', 'createdAt'
+             ]) &&
+             data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+             data.cardId is string && data.cardId == cardId && data.cardId.size() <= 128 &&
+             data.type is string && isValidTransactionType(data.type) &&
+             data.amount is int && data.amount >= 0 && data.amount <= 10000000 &&
+             data.balanceAfter is int && data.balanceAfter >= 0 && data.balanceAfter <= 10000000 &&
+             data.note is string && data.note.size() <= 200 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidShareLog(data, userId, cardId) {
+      return data.keys().hasAll([
+               'userId', 'cardId', 'cardTitle', 'brandName', 'receiptCode',
+               'recipientName', 'recipientContact', 'channel', 'sharedScope',
+               'balanceAtShare', 'includedPin', 'cardNumberMasked', 'note', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'cardId', 'cardTitle', 'brandName', 'receiptCode',
+               'recipientName', 'recipientContact', 'channel', 'sharedScope',
+               'balanceAtShare', 'includedPin', 'cardNumberMasked', 'note', 'createdAt'
+             ]) &&
+             data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+             data.cardId is string && data.cardId == cardId && data.cardId.size() <= 128 &&
+             data.cardTitle is string && data.cardTitle.size() >= 1 && data.cardTitle.size() <= 120 &&
+             data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 80 &&
+             data.receiptCode is string && data.receiptCode.size() >= 6 && data.receiptCode.size() <= 40 &&
+             data.recipientName is string && data.recipientName.size() >= 1 && data.recipientName.size() <= 80 &&
+             data.recipientContact is string && data.recipientContact.size() <= 100 &&
+             data.channel is string && isValidShareChannel(data.channel) &&
+             data.sharedScope is string && isValidShareScope(data.sharedScope) &&
+             data.balanceAtShare is int && data.balanceAtShare >= 0 && data.balanceAtShare <= 10000000 &&
+             data.includedPin is bool &&
+             data.cardNumberMasked is string && data.cardNumberMasked.size() >= 1 && data.cardNumberMasked.size() <= 60 &&
+             data.note is string && data.note.size() <= 200 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    match /users/{userId}/cards/{cardId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(cardId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(cardId) &&
+                       isValidGiftCard(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(cardId) &&
+                       isValidGiftCard(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Action: Edit full card details
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'brandId', 'brandName', 'title', 'cardNumber', 'pinCode',
+                           'barcodeFormat', 'initialBalance', 'remainingBalance',
+                           'sourcePlatform', 'sourceUrl', 'expiresAtMillis', 'status',
+                           'pinned', 'notes', 'updatedAt'
+                         ]) ||
+                         // Action: Quick balance deduction or status transition
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'remainingBalance', 'status', 'updatedAt'
+                         ]) ||
+                         // Action: Toggle pin
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'pinned', 'updatedAt'
+                         ])
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(cardId);
+
+      match /transactions/{transactionId} {
+        allow list: if isOwner(userId) && isValidId(cardId);
+        allow get: if isOwner(userId) && isValidId(cardId) && isValidId(transactionId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(cardId) &&
+                         isValidId(transactionId) &&
+                         isValidTransaction(incoming(), userId, cardId) &&
+                         exists(/databases/$(database)/documents/users/$(userId)/cards/$(cardId));
+
+        allow update: if false;
+
+        allow delete: if isOwner(userId) && isValidId(cardId) && isValidId(transactionId);
+      }
+
+      match /share_logs/{logId} {
+        allow list: if isOwner(userId) && isValidId(cardId);
+        allow get: if isOwner(userId) && isValidId(cardId) && isValidId(logId);
+
+        // Append-only dispute-proof audit trail: parent card must exist, cannot be edited once created
+        allow create: if isOwner(userId) &&
+                         isValidId(cardId) &&
+                         isValidId(logId) &&
+                         isValidShareLog(incoming(), userId, cardId) &&
+                         exists(/databases/$(database)/documents/users/$(userId)/cards/$(cardId));
+
+        allow update: if false;
+
+        allow delete: if isOwner(userId) && isValidId(cardId) && isValidId(logId);
+      }
+    }
+  }
+}

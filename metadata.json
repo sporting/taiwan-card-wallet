@@ -1,0 +1,6 @@
+{
+  "name": "拾券",
+  "description": "簡約現代的台灣商品卡與電子禮券數位票夾，支援條碼掃描、截圖辨識、簡訊匯入、餘額追蹤與附帶防糾紛存證紀錄的親友分享功能。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
