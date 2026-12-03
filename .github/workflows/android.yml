@@ -21,6 +21,7 @@ jobs:
 
       - name: Install Android platform and build-tools
         run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           yes | sdkmanager --licenses
           sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
