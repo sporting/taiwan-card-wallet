@@ -25,9 +25,9 @@ jobs:
           yes | sdkmanager --licenses
           sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
-      - name: Generate debug keystore
+      - name: Restore registered debug keystore
         run: |
-          keytool -genkeypair -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          base64 -d debug.keystore.base64 > debug.keystore
 
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v3
