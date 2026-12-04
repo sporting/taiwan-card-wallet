@@ -28,6 +28,7 @@ jobs:
       - name: Restore registered debug keystore
         run: |
           base64 -d debug.keystore.base64 > debug.keystore
+          keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:"
 
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v3

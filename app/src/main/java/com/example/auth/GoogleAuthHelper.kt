@@ -3,7 +3,10 @@ package com.example.auth
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
+import java.security.MessageDigest
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -61,6 +64,30 @@ tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+@Suppress("DEPRECATION")
+private fun getAppSigningSha1(context: Context): String? {
+    return try {
+        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val info = context.packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.GET_SIGNING_CERTIFICATES
+            )
+            info.signingInfo?.apkContentsSigners
+        } else {
+            val info = context.packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.GET_SIGNATURES
+            )
+            info.signatures
+        }
+        val certBytes = signatures?.firstOrNull()?.toByteArray() ?: return null
+        val digest = MessageDigest.getInstance("SHA-1").digest(certBytes)
+        digest.joinToString(":") { byte -> "%02X".format(byte) }
+    } catch (_: Exception) {
+        null
+    }
 }
 
 fun attemptAutoSignIn(
@@ -163,8 +190,10 @@ fun onGoogleSignInClicked(
             Log.w(AUTH_TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
             onStatusChanged(null)
             val detail = e.message?.takeIf { it.isNotBlank() }?.let { "\n（系統訊息：$it）" }.orEmpty()
+            val runtimeSha1 = getAppSigningSha1(context)
+            val shaLine = runtimeSha1?.let { "\n目前 APK SHA-1：$it" }.orEmpty()
             onAuthCancelled(
-                "Google 登入尚未完成或視窗已關閉。若您剛剛在裝置新增完 Google 帳號，請再點擊一次下方按鈕選擇該帳號即可進入。$detail"
+                "Google 登入尚未完成或被系統拒絕。若顯示 [16] Account reauth failed，請確認 Google Cloud OAuth 同意畫面已將此帳號加入測試使用者（或已發布）、並確認下方 SHA-1 與 Firebase 設定一致。$detail$shaLine"
             )
         } catch (e: NoCredentialException) {
             Log.w(AUTH_TAG, "No Google credential available: ${e.message}", e)
