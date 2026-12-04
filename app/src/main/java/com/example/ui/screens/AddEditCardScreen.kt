@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -25,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -36,6 +38,7 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -50,6 +53,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -75,14 +79,27 @@ import com.example.ui.theme.MonoFontFamily
 import com.example.util.BarcodeHelper
 import com.example.util.VoucherTextParser
 
+enum class BarcodeFieldTarget {
+    PRIMARY,
+    SECONDARY
+}
+
+data class ScannedFieldUpdate(
+    val target: BarcodeFieldTarget,
+    val rawValue: String,
+    val format: BarcodeFormatOption
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddEditCardScreen(
     existingCard: GiftCard?,
     draft: ParsedVoucherDraft?,
+    scannedFieldUpdate: ScannedFieldUpdate?,
+    onScannedFieldConsumed: () -> Unit,
     isSaving: Boolean,
     onBack: () -> Unit,
-    onLaunchScannerForField: () -> Unit,
+    onLaunchScannerForField: (BarcodeFieldTarget) -> Unit,
     onSave: (
         brandId: String,
         brandName: String,
@@ -90,6 +107,8 @@ fun AddEditCardScreen(
         cardNumber: String,
         pinCode: String,
         barcodeFormat: BarcodeFormatOption,
+        secondaryBarcode: String,
+        secondaryBarcodeFormat: BarcodeFormatOption,
         initialBalance: Long,
         remainingBalance: Long,
         sourcePlatform: SourcePlatformOption,
@@ -122,13 +141,29 @@ fun AddEditCardScreen(
     var cardNumber by remember(existingCard?.id, draft) {
         mutableStateOf(existingCard?.cardNumber ?: draft?.cardNumber ?: "")
     }
-    var pinCode by remember(existingCard?.id, draft) {
-        mutableStateOf(existingCard?.pinCode ?: draft?.pinCode ?: "")
-    }
     var barcodeFormat by remember(existingCard?.id, draft) {
         mutableStateOf(
             existingCard?.formatOption ?: draft?.barcodeFormat ?: BarcodeFormatOption.CODE_128
         )
+    }
+    var secondaryBarcode by remember(existingCard?.id, draft) {
+        mutableStateOf(existingCard?.secondaryBarcode ?: draft?.secondaryBarcode ?: "")
+    }
+    var secondaryBarcodeFormat by remember(existingCard?.id, draft) {
+        mutableStateOf(
+            existingCard?.secondaryFormatOption
+                ?: draft?.secondaryBarcodeFormat
+                ?: BarcodeFormatOption.CODE_128
+        )
+    }
+    var showSecondarySection by remember(existingCard?.id, draft) {
+        mutableStateOf(
+            (existingCard?.secondaryBarcode ?: draft?.secondaryBarcode).orEmpty().isNotBlank() ||
+                selectedBrandId == "seven_eleven"
+        )
+    }
+    var pinCode by remember(existingCard?.id, draft) {
+        mutableStateOf(existingCard?.pinCode ?: draft?.pinCode ?: "")
     }
     var initialBalanceText by remember(existingCard?.id, draft) {
         val init = existingCard?.initialBalance ?: draft?.amount ?: 0L
@@ -155,15 +190,46 @@ fun AddEditCardScreen(
     var validationError by remember { mutableStateOf<String?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
 
+    // Apply single-field scan return without overwriting other form inputs
+    LaunchedEffect(scannedFieldUpdate) {
+        if (scannedFieldUpdate != null) {
+            when (scannedFieldUpdate.target) {
+                BarcodeFieldTarget.PRIMARY -> {
+                    cardNumber = scannedFieldUpdate.rawValue.take(120)
+                    barcodeFormat = scannedFieldUpdate.format
+                }
+                BarcodeFieldTarget.SECONDARY -> {
+                    secondaryBarcode = scannedFieldUpdate.rawValue.take(120)
+                    secondaryBarcodeFormat = scannedFieldUpdate.format
+                    showSecondarySection = true
+                }
+            }
+            onScannedFieldConsumed()
+        }
+    }
+
     val selectedBrand = TaiwanBrandCatalog.byId(selectedBrandId)
 
-    val previewBitmap = remember(cardNumber, barcodeFormat) {
+    val previewBitmap1 = remember(cardNumber, barcodeFormat) {
         if (cardNumber.isBlank() || barcodeFormat == BarcodeFormatOption.NONE) null
         else {
             val isQr = barcodeFormat == BarcodeFormatOption.QR_CODE
             BarcodeHelper.generateBarcodeBitmap(
                 content = cardNumber.trim(),
                 formatOption = barcodeFormat,
+                widthPx = if (isQr) 360 else 720,
+                heightPx = if (isQr) 360 else 200
+            )
+        }
+    }
+
+    val previewBitmap2 = remember(secondaryBarcode, secondaryBarcodeFormat) {
+        if (secondaryBarcode.isBlank() || secondaryBarcodeFormat == BarcodeFormatOption.NONE) null
+        else {
+            val isQr = secondaryBarcodeFormat == BarcodeFormatOption.QR_CODE
+            BarcodeHelper.generateBarcodeBitmap(
+                content = secondaryBarcode.trim(),
+                formatOption = secondaryBarcodeFormat,
                 widthPx = if (isQr) 360 else 720,
                 heightPx = if (isQr) 360 else 200
             )
@@ -208,7 +274,11 @@ fun AddEditCardScreen(
                     color = MaterialTheme.colorScheme.primaryContainer
                 ) {
                     Text(
-                        text = "已自動帶入辨識結果，請確認金額、序號與到期日後點擊儲存。",
+                        text = if (draft.secondaryBarcode.isNotBlank()) {
+                            "已自動辨識到 2 組條碼與票券資訊！請核對條碼 1、條碼 2 與金額後點擊儲存。"
+                        } else {
+                            "已自動帶入辨識結果，若是 7-ELEVEN 雙條碼商品卡，可順手補掃「條碼 2」。"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
@@ -234,6 +304,9 @@ fun AddEditCardScreen(
                             onClick = {
                                 val previousDefault = "${selectedBrand.displayName} 商品卡"
                                 selectedBrandId = brand.id
+                                if (brand.id == "seven_eleven") {
+                                    showSecondarySection = true
+                                }
                                 if (brand.id != "other") {
                                     customBrandName = brand.displayName
                                     if (title.isBlank() || title == previousDefault) {
@@ -272,7 +345,7 @@ fun AddEditCardScreen(
                 }
             }
 
-            // 2. Title & Card Number / Barcode
+            // 2. Title
             OutlinedTextField(
                 value = title,
                 onValueChange = { title = it.take(120) },
@@ -284,29 +357,210 @@ fun AddEditCardScreen(
                     .testTag("card_title_input")
             )
 
-            OutlinedTextField(
-                value = cardNumber,
-                onValueChange = { cardNumber = it.take(120) },
-                label = { Text("卡號 / 條碼 / 兌換序號 *") },
-                placeholder = { Text("掃描或輸入條碼數字與序號") },
-                textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = MonoFontFamily),
-                singleLine = true,
-                trailingIcon = {
-                    IconButton(
-                        onClick = onLaunchScannerForField,
-                        modifier = Modifier.testTag("field_scan_barcode_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.QrCodeScanner,
-                            contentDescription = "相機掃描填入條碼",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
+            // 3. Primary Barcode (條碼 1)
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "第一段條碼 / 卡號 *",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    OutlinedTextField(
+                        value = cardNumber,
+                        onValueChange = { cardNumber = it.take(120) },
+                        label = { Text("條碼 1 內容 / 卡號序號 *") },
+                        placeholder = { Text("掃描或輸入第一段條碼數字") },
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = MonoFontFamily),
+                        singleLine = true,
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { onLaunchScannerForField(BarcodeFieldTarget.PRIMARY) },
+                                modifier = Modifier.testTag("field_scan_barcode_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.QrCodeScanner,
+                                    contentDescription = "相機掃描填入條碼 1",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("card_number_input")
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(BarcodeFormatOption.entries) { option ->
+                            FilterChip(
+                                selected = barcodeFormat == option,
+                                onClick = { barcodeFormat = option },
+                                label = { Text(option.label) }
+                            )
+                        }
                     }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("card_number_input")
-            )
+                }
+            }
+
+            // 4. Secondary Barcode (條碼 2 — for 7-ELEVEN & dual-barcode Taiwan gift cards)
+            if (!showSecondarySection) {
+                OutlinedButton(
+                    onClick = { showSecondarySection = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("add_secondary_barcode_button")
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("新增第二段條碼（7-ELEVEN 等雙條碼商品卡）")
+                }
+            }
+
+            AnimatedVisibility(visible = showSecondarySection) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "第二段條碼（選填）",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "7-ELEVEN 商品卡結帳會連刷兩組條碼，可點右側掃描鍵獨立補掃",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (secondaryBarcode.isBlank()) {
+                                IconButton(onClick = { showSecondarySection = false }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "收起第二段條碼"
+                                    )
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = secondaryBarcode,
+                            onValueChange = { secondaryBarcode = it.take(120) },
+                            label = { Text("條碼 2 內容（例如下方條碼 / 檢核碼）") },
+                            placeholder = { Text("掃描或輸入第二段條碼") },
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = MonoFontFamily),
+                            singleLine = true,
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = { onLaunchScannerForField(BarcodeFieldTarget.SECONDARY) },
+                                    modifier = Modifier.testTag("field_scan_secondary_barcode_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.QrCodeScanner,
+                                        contentDescription = "相機掃描填入條碼 2",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("secondary_barcode_input")
+                        )
+
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(BarcodeFormatOption.entries) { option ->
+                                FilterChip(
+                                    selected = secondaryBarcodeFormat == option,
+                                    onClick = { secondaryBarcodeFormat = option },
+                                    label = { Text(option.label) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Live Stacked Barcode Preview
+            if (previewBitmap1 != null || previewBitmap2 != null) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.White,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = if (previewBitmap2 != null) "結帳雙條碼即時預覽" else "結帳條碼即時預覽",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color(0xFF475569),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        if (previewBitmap1 != null) {
+                            Image(
+                                bitmap = previewBitmap1.asImageBitmap(),
+                                contentDescription = "條碼 1 預覽",
+                                modifier = if (barcodeFormat == BarcodeFormatOption.QR_CODE) {
+                                    Modifier.size(120.dp)
+                                } else {
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(66.dp)
+                                },
+                                contentScale = ContentScale.Fit
+                            )
+                            Text(
+                                text = cardNumber.trim(),
+                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
+                                color = Color(0xFF0F172A)
+                            )
+                        }
+                        if (previewBitmap2 != null) {
+                            HorizontalDivider(color = Color(0xFFE2E8F0))
+                            Image(
+                                bitmap = previewBitmap2.asImageBitmap(),
+                                contentDescription = "條碼 2 預覽",
+                                modifier = if (secondaryBarcodeFormat == BarcodeFormatOption.QR_CODE) {
+                                    Modifier.size(120.dp)
+                                } else {
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(66.dp)
+                                },
+                                contentScale = ContentScale.Fit
+                            )
+                            Text(
+                                text = secondaryBarcode.trim(),
+                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
+                                color = Color(0xFF0F172A)
+                            )
+                        }
+                    }
+                }
+            }
 
             OutlinedTextField(
                 value = pinCode,
@@ -320,54 +574,7 @@ fun AddEditCardScreen(
                     .testTag("card_pin_input")
             )
 
-            // Barcode format selector + live preview
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "結帳條碼格式",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(BarcodeFormatOption.entries) { option ->
-                        FilterChip(
-                            selected = barcodeFormat == option,
-                            onClick = { barcodeFormat = option },
-                            label = { Text(option.label) }
-                        )
-                    }
-                }
-
-                if (previewBitmap != null) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        color = Color.White,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Image(
-                                bitmap = previewBitmap.asImageBitmap(),
-                                contentDescription = "條碼預覽",
-                                modifier = if (barcodeFormat == BarcodeFormatOption.QR_CODE) {
-                                    Modifier.size(120.dp)
-                                } else {
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .height(68.dp)
-                                },
-                                contentScale = ContentScale.Fit
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 3. Balance & Quick Denominations
+            // 5. Balance & Quick Denominations
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = "面額與餘額 (NT$)",
@@ -424,7 +631,7 @@ fun AddEditCardScreen(
                 }
             }
 
-            // 4. Expiry Date Picker
+            // 6. Expiry Date Picker
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = "有效期限",
@@ -455,7 +662,7 @@ fun AddEditCardScreen(
                 }
             }
 
-            // 5. Source Platform
+            // 7. Source Platform
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = "購買 / 取得來源",
@@ -526,7 +733,7 @@ fun AddEditCardScreen(
                         return@Button
                     }
                     if (cardNumber.trim().isEmpty()) {
-                        validationError = "請掃描或輸入條碼序號"
+                        validationError = "請掃描或輸入條碼 1 序號"
                         return@Button
                     }
                     validationError = null
@@ -539,6 +746,8 @@ fun AddEditCardScreen(
                         cardNumber.trim(),
                         pinCode.trim(),
                         barcodeFormat,
+                        secondaryBarcode.trim(),
+                        secondaryBarcodeFormat,
                         initBal,
                         remBal,
                         sourcePlatform,
@@ -565,7 +774,7 @@ fun AddEditCardScreen(
                 } else {
                     Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(if (isEditMode) "儲存變更" else "收入票券夾")
+                    Text(if (isEditMode) "儲存變更" else "收入拾券")
                 }
             }
 

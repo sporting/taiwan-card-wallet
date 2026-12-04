@@ -143,6 +143,8 @@ class GiftCardRepository(
         cardNumber: String,
         pinCode: String,
         barcodeFormat: BarcodeFormatOption,
+        secondaryBarcode: String = "",
+        secondaryBarcodeFormat: BarcodeFormatOption = BarcodeFormatOption.CODE_128,
         initialBalance: Long,
         remainingBalance: Long,
         sourcePlatform: SourcePlatformOption,
@@ -158,6 +160,7 @@ class GiftCardRepository(
             val cleanTitle = title.trim().take(120)
             val cleanCardNumber = cardNumber.trim().take(120)
             val cleanPin = pinCode.trim().take(60)
+            val cleanSecondaryBarcode = secondaryBarcode.trim().take(120)
             val cleanUrl = sourceUrl.trim().take(500)
             val cleanNotes = notes.trim().take(500)
 
@@ -185,6 +188,8 @@ class GiftCardRepository(
                 "cardNumber" to cleanCardNumber,
                 "pinCode" to cleanPin,
                 "barcodeFormat" to barcodeFormat.code,
+                "secondaryBarcode" to cleanSecondaryBarcode,
+                "secondaryBarcodeFormat" to secondaryBarcodeFormat.code,
                 "initialBalance" to safeInitial,
                 "remainingBalance" to safeRemaining,
                 "sourcePlatform" to sourcePlatform.code,
@@ -214,6 +219,8 @@ class GiftCardRepository(
         cardNumber: String,
         pinCode: String,
         barcodeFormat: BarcodeFormatOption,
+        secondaryBarcode: String = "",
+        secondaryBarcodeFormat: BarcodeFormatOption = BarcodeFormatOption.CODE_128,
         initialBalance: Long,
         remainingBalance: Long,
         sourcePlatform: SourcePlatformOption,
@@ -232,6 +239,7 @@ class GiftCardRepository(
             val cleanTitle = title.trim().take(120)
             val cleanCardNumber = cardNumber.trim().take(120)
             val cleanPin = pinCode.trim().take(60)
+            val cleanSecondaryBarcode = secondaryBarcode.trim().take(120)
             val cleanUrl = sourceUrl.trim().take(500)
             val cleanNotes = notes.trim().take(500)
 
@@ -249,6 +257,8 @@ class GiftCardRepository(
                     "cardNumber" to cleanCardNumber,
                     "pinCode" to cleanPin,
                     "barcodeFormat" to barcodeFormat.code,
+                    "secondaryBarcode" to cleanSecondaryBarcode,
+                    "secondaryBarcodeFormat" to secondaryBarcodeFormat.code,
                     "initialBalance" to initialBalance.coerceIn(0L, 10_000_000L),
                     "remainingBalance" to remainingBalance.coerceIn(0L, 10_000_000L),
                     "sourcePlatform" to sourcePlatform.code,

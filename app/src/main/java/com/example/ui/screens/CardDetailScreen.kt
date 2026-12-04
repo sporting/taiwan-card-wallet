@@ -235,9 +235,21 @@ fun CardDetailScreen(
             BarcodeHelper.generateBarcodeBitmap(
                 content = card.cardNumber,
                 formatOption = card.formatOption,
-                widthPx = if (isQr) 540 else 920,
+                widthPx = if (isQr) 540 else 960,
                 heightPx = if (isQr) 540 else 280
             )
+        }
+        val secondaryBarcodeBitmap = remember(card.secondaryBarcode, card.secondaryBarcodeFormat) {
+            if (!card.hasSecondaryBarcode) null
+            else {
+                val isQr = card.secondaryFormatOption == BarcodeFormatOption.QR_CODE
+                BarcodeHelper.generateBarcodeBitmap(
+                    content = card.secondaryBarcode,
+                    formatOption = card.secondaryFormatOption,
+                    widthPx = if (isQr) 540 else 960,
+                    heightPx = if (isQr) 540 else 280
+                )
+            }
         }
 
         LazyColumn(
@@ -304,7 +316,7 @@ fun CardDetailScreen(
 
                             Spacer(modifier = Modifier.height(16.dp))
 
-                            // Pure White Scannable Barcode Area
+                            // Pure White Scannable Barcode Area (Single or Stacked Dual-Barcode for 7-ELEVEN)
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(16.dp),
@@ -314,36 +326,122 @@ fun CardDetailScreen(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(16.dp),
+                                        .padding(horizontal = 14.dp, vertical = 16.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
+                                    if (card.hasSecondaryBarcode) {
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = Color(0xFFEFF6FF)
+                                        ) {
+                                            Text(
+                                                text = "雙條碼結帳 · 請讓店員依序刷 1 與 2",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color(0xFF1D4ED8),
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(12.dp))
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "條碼 1",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFF334155)
+                                            )
+                                            Text(
+                                                text = card.formatOption.label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color(0xFF64748B)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                    }
+
                                     if (barcodeBitmap != null) {
                                         val isQr = card.formatOption == BarcodeFormatOption.QR_CODE
                                         Image(
                                             bitmap = barcodeBitmap.asImageBitmap(),
-                                            contentDescription = "結帳掃描條碼",
+                                            contentDescription = "結帳掃描條碼 1",
                                             modifier = if (isQr) {
-                                                Modifier.size(200.dp)
+                                                Modifier.size(196.dp)
                                             } else {
                                                 Modifier
                                                     .fillMaxWidth()
-                                                    .height(110.dp)
+                                                    .height(104.dp)
                                             },
                                             contentScale = ContentScale.Fit
                                         )
-                                        Spacer(modifier = Modifier.height(10.dp))
+                                        Spacer(modifier = Modifier.height(8.dp))
                                     }
                                     Text(
                                         text = card.cardNumber,
                                         style = MaterialTheme.typography.titleMedium.copy(
                                             fontFamily = MonoFontFamily,
-                                            letterSpacing = 1.2.sp
+                                            letterSpacing = 1.1.sp
                                         ),
                                         color = Color(0xFF0F172A),
                                         modifier = Modifier.testTag("detail_card_number")
                                     )
-                                    if (card.pinCode.isNotBlank()) {
+
+                                    if (card.hasSecondaryBarcode) {
+                                        Spacer(modifier = Modifier.height(16.dp))
+                                        HorizontalDivider(color = Color(0xFFE2E8F0))
+                                        Spacer(modifier = Modifier.height(16.dp))
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "條碼 2",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFF334155)
+                                            )
+                                            Text(
+                                                text = card.secondaryFormatOption.label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color(0xFF64748B)
+                                            )
+                                        }
                                         Spacer(modifier = Modifier.height(6.dp))
+
+                                        if (secondaryBarcodeBitmap != null) {
+                                            val isQr2 = card.secondaryFormatOption == BarcodeFormatOption.QR_CODE
+                                            Image(
+                                                bitmap = secondaryBarcodeBitmap.asImageBitmap(),
+                                                contentDescription = "結帳掃描條碼 2",
+                                                modifier = if (isQr2) {
+                                                    Modifier.size(196.dp)
+                                                } else {
+                                                    Modifier
+                                                        .fillMaxWidth()
+                                                        .height(104.dp)
+                                                },
+                                                contentScale = ContentScale.Fit
+                                            )
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                        }
+                                        Text(
+                                            text = card.secondaryBarcode,
+                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                fontFamily = MonoFontFamily,
+                                                letterSpacing = 1.1.sp
+                                            ),
+                                            color = Color(0xFF0F172A),
+                                            modifier = Modifier.testTag("detail_secondary_barcode")
+                                        )
+                                    }
+
+                                    if (card.pinCode.isNotBlank()) {
+                                        Spacer(modifier = Modifier.height(10.dp))
                                         Surface(
                                             shape = RoundedCornerShape(8.dp),
                                             color = Color(0xFFF1F5F9)
@@ -370,7 +468,7 @@ fun CardDetailScreen(
                                 OutlinedButton(
                                     onClick = {
                                         clipboard.setText(AnnotatedString(card.cardNumber))
-                                        onCopyFeedback("已複製卡號 / 序號")
+                                        onCopyFeedback(if (card.hasSecondaryBarcode) "已複製條碼 1" else "已複製卡號 / 序號")
                                     },
                                     modifier = Modifier
                                         .weight(1f)
@@ -379,9 +477,24 @@ fun CardDetailScreen(
                                 ) {
                                     Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("複製序號")
+                                    Text(if (card.hasSecondaryBarcode) "複製條碼 1" else "複製序號")
                                 }
-                                if (card.pinCode.isNotBlank()) {
+                                if (card.hasSecondaryBarcode) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            clipboard.setText(AnnotatedString(card.secondaryBarcode))
+                                            onCopyFeedback("已複製條碼 2")
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("copy_secondary_barcode_button")
+                                    ) {
+                                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("複製條碼 2")
+                                    }
+                                } else if (card.pinCode.isNotBlank()) {
                                     OutlinedButton(
                                         onClick = {
                                             clipboard.setText(AnnotatedString(card.pinCode))
@@ -396,6 +509,24 @@ fun CardDetailScreen(
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text("複製密碼")
                                     }
+                                }
+                            }
+
+                            if (card.hasSecondaryBarcode && card.pinCode.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                OutlinedButton(
+                                    onClick = {
+                                        clipboard.setText(AnnotatedString(card.pinCode))
+                                        onCopyFeedback("已複製密碼 / PIN")
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(46.dp)
+                                        .testTag("copy_pin_button")
+                                ) {
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("複製密碼 / PIN")
                                 }
                             }
 
@@ -684,7 +815,10 @@ fun CardDetailScreen(
                         Text(text = "票券資訊", style = MaterialTheme.typography.titleMedium)
                         InfoLineRow("原始面額", VoucherTextParser.formatCurrency(card.initialBalance))
                         InfoLineRow("使用期限", VoucherTextParser.formatDate(card.expiresAtMillis))
-                        InfoLineRow("條碼格式", card.formatOption.label)
+                        InfoLineRow("條碼 1 格式", card.formatOption.label)
+                        if (card.hasSecondaryBarcode) {
+                            InfoLineRow("條碼 2 格式", card.secondaryFormatOption.label)
+                        }
                         InfoLineRow("匯入來源", card.platformOption.label)
                         if (card.notes.isNotBlank()) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
@@ -1337,7 +1471,10 @@ private fun buildOutgoingShareMessage(
     appendLine("分享當下餘額：${VoucherTextParser.formatCurrency(log.balanceAtShare)}")
     appendLine("有效期限：${VoucherTextParser.formatDate(card.expiresAtMillis)}")
     if (log.shareScope != ShareScope.LINK_ONLY) {
-        appendLine("卡號 / 序號：${card.cardNumber}")
+        appendLine(if (card.hasSecondaryBarcode) "條碼 1：${card.cardNumber}" else "卡號 / 序號：${card.cardNumber}")
+        if (card.hasSecondaryBarcode) {
+            appendLine("條碼 2：${card.secondaryBarcode}")
+        }
         if (includePin && card.pinCode.isNotBlank()) {
             appendLine("密碼 / PIN：${card.pinCode}")
         }

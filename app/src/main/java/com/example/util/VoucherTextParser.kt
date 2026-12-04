@@ -48,7 +48,9 @@ object VoucherTextParser {
         rawText: String,
         defaultPlatform: SourcePlatformOption = SourcePlatformOption.SMS,
         detectedBarcode: String? = null,
-        detectedFormat: BarcodeFormatOption? = null
+        detectedFormat: BarcodeFormatOption? = null,
+        detectedSecondaryBarcode: String? = null,
+        detectedSecondaryFormat: BarcodeFormatOption? = null
     ): ParsedVoucherDraft {
         val text = rawText.trim()
         val brand = TaiwanBrandCatalog.detectBrand(text) ?: TaiwanBrandCatalog.byId("other")
@@ -63,8 +65,14 @@ object VoucherTextParser {
             ?: fallbackCodeRegex.find(textWithoutUrls)?.groupValues?.getOrNull(1)?.trim()
             ?: ""
 
+        val secondaryCode = detectedSecondaryBarcode
+            ?.trim()
+            ?.takeIf { it.isNotBlank() && it != cardNumber }
+            .orEmpty()
         val expiresAtMillis = extractExpiryMillis(textWithoutUrls)
         val format = detectedFormat ?: guessBarcodeFormat(cardNumber, url)
+        val secondaryFormat = detectedSecondaryFormat
+            ?: if (secondaryCode.isNotBlank()) guessBarcodeFormat(secondaryCode, "") else BarcodeFormatOption.CODE_128
 
         val suggestedTitle = buildString {
             append(brand.displayName)
@@ -90,6 +98,8 @@ object VoucherTextParser {
             cardNumber = cardNumber.take(120),
             pinCode = pin.take(60),
             barcodeFormat = format,
+            secondaryBarcode = secondaryCode.take(120),
+            secondaryBarcodeFormat = secondaryFormat,
             amount = amount,
             sourcePlatform = platform,
             sourceUrl = url.take(500),

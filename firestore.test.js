@@ -131,6 +131,29 @@ test("Authenticated owner: valid Kotlin card create, list, partial update, pin t
     })
   );
   await assertSucceeds(cardsCol.doc("card_711").delete());
+
+  // Dual-barcode 7-ELEVEN gift card create, update, and validation
+  await assertSucceeds(
+    cardsCol.doc("card_711_dual").set({
+      ...validCardPayload(ALICE_UID, 10000),
+      secondaryBarcode: "998877665544",
+      secondaryBarcodeFormat: "CODE_39",
+    })
+  );
+  await assertSucceeds(
+    cardsCol.doc("card_711_dual").update({
+      secondaryBarcode: "112233445566",
+      secondaryBarcodeFormat: "CODE_128",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    cardsCol.doc("card_711_bad_fmt").set({
+      ...validCardPayload(ALICE_UID, 10000),
+      secondaryBarcode: "123456",
+      secondaryBarcodeFormat: "INVALID_FMT",
+    })
+  );
 });
 
 test("Cross-user isolation: Alice cannot access Bob's cards or share logs", async () => {

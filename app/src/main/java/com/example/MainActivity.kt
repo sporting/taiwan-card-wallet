@@ -70,9 +70,11 @@ import com.example.data.model.SourcePlatformOption
 import com.example.data.model.UiState
 import com.example.ui.screens.AddEditCardScreen
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.BarcodeFieldTarget
 import com.example.ui.screens.CameraScannerScreen
 import com.example.ui.screens.CardDetailScreen
 import com.example.ui.screens.InsightsScreen
+import com.example.ui.screens.ScannedFieldUpdate
 import com.example.ui.screens.SmsImportScreen
 import com.example.ui.screens.WalletScreen
 import com.example.ui.theme.TWGiftCardTheme
@@ -207,6 +209,8 @@ private fun AuthenticatedWalletApp(
     var showImportSheet by remember { mutableStateOf(false) }
     var isProcessingImage by remember { mutableStateOf(false) }
     var pendingSmsText by remember { mutableStateOf<String?>(null) }
+    var activeScanTarget by remember { mutableStateOf<BarcodeFieldTarget?>(null) }
+    var pendingScannedField by remember { mutableStateOf<ScannedFieldUpdate?>(null) }
 
     // Zero-permission Android Photo Picker for importing gift card screenshots
     val screenshotPickerLauncher = rememberLauncherForActivityResult(
@@ -420,7 +424,10 @@ private fun AuthenticatedWalletApp(
                                     navController.navigate("detail/${card.id}")
                                 },
                                 onTogglePin = walletViewModel::togglePin,
-                                onLaunchCameraScan = { navController.navigate(ROUTE_SCANNER) },
+                                onLaunchCameraScan = {
+                                    activeScanTarget = null
+                                    navController.navigate(ROUTE_SCANNER)
+                                },
                                 onLaunchScreenshotImport = launchScreenshotPicker,
                                 onLaunchSmsImport = {
                                     pendingSmsText = null
@@ -482,13 +489,19 @@ private fun AuthenticatedWalletApp(
                             AddEditCardScreen(
                                 existingCard = null,
                                 draft = pendingDraft,
+                                scannedFieldUpdate = pendingScannedField,
+                                onScannedFieldConsumed = { pendingScannedField = null },
                                 isSaving = isSaving,
                                 onBack = {
                                     walletViewModel.setPendingDraft(null)
+                                    pendingScannedField = null
                                     navController.popBackStack()
                                 },
-                                onLaunchScannerForField = { navController.navigate(ROUTE_SCANNER) },
-                                onSave = { brandId, brandName, title, cardNumber, pinCode, barcodeFormat, initialBalance, remainingBalance, sourcePlatform, sourceUrl, expiresAtMillis, _, _, notes ->
+                                onLaunchScannerForField = { target ->
+                                    activeScanTarget = target
+                                    navController.navigate(ROUTE_SCANNER)
+                                },
+                                onSave = { brandId, brandName, title, cardNumber, pinCode, barcodeFormat, secondaryBarcode, secondaryBarcodeFormat, initialBalance, remainingBalance, sourcePlatform, sourceUrl, expiresAtMillis, _, _, notes ->
                                     walletViewModel.saveNewCard(
                                         brandId = brandId,
                                         brandName = brandName,
@@ -496,6 +509,8 @@ private fun AuthenticatedWalletApp(
                                         cardNumber = cardNumber,
                                         pinCode = pinCode,
                                         barcodeFormat = barcodeFormat,
+                                        secondaryBarcode = secondaryBarcode,
+                                        secondaryBarcodeFormat = secondaryBarcodeFormat,
                                         initialBalance = initialBalance,
                                         remainingBalance = remainingBalance,
                                         sourcePlatform = sourcePlatform,
@@ -518,10 +533,18 @@ private fun AuthenticatedWalletApp(
                             AddEditCardScreen(
                                 existingCard = existing,
                                 draft = null,
+                                scannedFieldUpdate = pendingScannedField,
+                                onScannedFieldConsumed = { pendingScannedField = null },
                                 isSaving = isSaving,
-                                onBack = { navController.popBackStack() },
-                                onLaunchScannerForField = { navController.navigate(ROUTE_SCANNER) },
-                                onSave = { brandId, brandName, title, cardNumber, pinCode, barcodeFormat, initialBalance, remainingBalance, sourcePlatform, sourceUrl, expiresAtMillis, status, pinned, notes ->
+                                onBack = {
+                                    pendingScannedField = null
+                                    navController.popBackStack()
+                                },
+                                onLaunchScannerForField = { target ->
+                                    activeScanTarget = target
+                                    navController.navigate(ROUTE_SCANNER)
+                                },
+                                onSave = { brandId, brandName, title, cardNumber, pinCode, barcodeFormat, secondaryBarcode, secondaryBarcodeFormat, initialBalance, remainingBalance, sourcePlatform, sourceUrl, expiresAtMillis, status, pinned, notes ->
                                     walletViewModel.updateExistingCard(
                                         cardId = cardId,
                                         brandId = brandId,
@@ -530,6 +553,8 @@ private fun AuthenticatedWalletApp(
                                         cardNumber = cardNumber,
                                         pinCode = pinCode,
                                         barcodeFormat = barcodeFormat,
+                                        secondaryBarcode = secondaryBarcode,
+                                        secondaryBarcodeFormat = secondaryBarcodeFormat,
                                         initialBalance = initialBalance,
                                         remainingBalance = remainingBalance,
                                         sourcePlatform = sourcePlatform,
@@ -563,42 +588,59 @@ private fun AuthenticatedWalletApp(
                         }
 
                         composable(ROUTE_SCANNER) {
+                            val fieldTarget = activeScanTarget
+                            val fieldHint = when (fieldTarget) {
+                                BarcodeFieldTarget.PRIMARY -> "請對準「第一段條碼」進行掃描"
+                                BarcodeFieldTarget.SECONDARY -> "請對準「第二段條碼」進行掃描"
+                                null -> null
+                            }
                             CameraScannerScreen(
-                                onBack = { navController.popBackStack() },
-                                onBarcodeDetected = { rawValue, format ->
-                                    val existingDraft = walletViewModel.pendingDraft.value
-                                    val draft = if (existingDraft != null) {
-                                        existingDraft.copy(
-                                            cardNumber = rawValue,
-                                            barcodeFormat = format
+                                singleFieldLabel = fieldHint,
+                                onBack = {
+                                    activeScanTarget = null
+                                    navController.popBackStack()
+                                },
+                                onBarcodesDetected = { scanned ->
+                                    if (fieldTarget != null) {
+                                        pendingScannedField = ScannedFieldUpdate(
+                                            target = fieldTarget,
+                                            rawValue = scanned.primaryValue,
+                                            format = scanned.primaryFormat
                                         )
+                                        activeScanTarget = null
+                                        navController.popBackStack()
                                     } else {
                                         val parsed = VoucherTextParser.parseText(
-                                            rawText = rawValue,
+                                            rawText = scanned.primaryValue,
                                             defaultPlatform = SourcePlatformOption.CAMERA_SCAN,
-                                            detectedBarcode = rawValue,
-                                            detectedFormat = format
+                                            detectedBarcode = scanned.primaryValue,
+                                            detectedFormat = scanned.primaryFormat,
+                                            detectedSecondaryBarcode = scanned.secondaryValue.takeIf { it.isNotBlank() },
+                                            detectedSecondaryFormat = scanned.secondaryFormat
                                         )
-                                        ParsedVoucherDraft(
+                                        val draft = ParsedVoucherDraft(
                                             brandId = parsed.brandId,
                                             brandName = parsed.brandName,
                                             title = parsed.title,
-                                            cardNumber = rawValue,
+                                            cardNumber = scanned.primaryValue,
                                             pinCode = parsed.pinCode,
-                                            barcodeFormat = format,
+                                            barcodeFormat = scanned.primaryFormat,
+                                            secondaryBarcode = scanned.secondaryValue,
+                                            secondaryBarcodeFormat = scanned.secondaryFormat,
                                             amount = parsed.amount,
                                             sourcePlatform = SourcePlatformOption.CAMERA_SCAN,
                                             sourceUrl = parsed.sourceUrl,
                                             expiresAtMillis = parsed.expiresAtMillis,
                                             notes = ""
                                         )
-                                    }
-                                    walletViewModel.setPendingDraft(draft)
-                                    navController.navigate(ROUTE_ADD) {
-                                        popUpTo(ROUTE_SCANNER) { inclusive = true }
+                                        walletViewModel.setPendingDraft(draft)
+                                        navController.navigate(ROUTE_ADD) {
+                                            popUpTo(ROUTE_SCANNER) { inclusive = true }
+                                        }
                                     }
                                 },
                                 onPickScreenshotInstead = {
+                                    activeScanTarget = null
                                     navController.popBackStack()
                                     launchScreenshotPicker()
                                 }

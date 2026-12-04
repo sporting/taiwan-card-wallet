@@ -32,7 +32,16 @@
         "barcodeFormat": {
           "type": "string",
           "enum": ["CODE_128", "QR_CODE", "EAN_13", "CODE_39", "NONE"],
-          "description": "Barcode rendering format for checkout display."
+          "description": "Primary barcode rendering format for checkout display."
+        },
+        "secondaryBarcode": {
+          "type": "string",
+          "description": "Optional second barcode payload for dual-barcode Taiwan gift cards (e.g., 7-ELEVEN two-bar vouchers)."
+        },
+        "secondaryBarcodeFormat": {
+          "type": "string",
+          "enum": ["CODE_128", "QR_CODE", "EAN_13", "CODE_39", "NONE"],
+          "description": "Optional rendering format for the secondary barcode."
         },
         "initialBalance": {
           "type": "integer",

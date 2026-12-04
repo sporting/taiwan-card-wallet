@@ -42,6 +42,8 @@ data class GiftCard(
     val cardNumber: String = "",
     val pinCode: String = "",
     val barcodeFormat: String = BarcodeFormatOption.CODE_128.code,
+    val secondaryBarcode: String = "",
+    val secondaryBarcodeFormat: String = BarcodeFormatOption.CODE_128.code,
     val initialBalance: Long = 0L,
     val remainingBalance: Long = 0L,
     val sourcePlatform: String = SourcePlatformOption.MANUAL.code,
@@ -58,6 +60,12 @@ data class GiftCard(
 
     val formatOption: BarcodeFormatOption
         get() = BarcodeFormatOption.fromCode(barcodeFormat)
+
+    val secondaryFormatOption: BarcodeFormatOption
+        get() = BarcodeFormatOption.fromCode(secondaryBarcodeFormat)
+
+    val hasSecondaryBarcode: Boolean
+        get() = secondaryBarcode.isNotBlank()
 
     val platformOption: SourcePlatformOption
         get() = SourcePlatformOption.fromCode(sourcePlatform)
@@ -135,6 +143,8 @@ data class ParsedVoucherDraft(
     val cardNumber: String = "",
     val pinCode: String = "",
     val barcodeFormat: BarcodeFormatOption = BarcodeFormatOption.CODE_128,
+    val secondaryBarcode: String = "",
+    val secondaryBarcodeFormat: BarcodeFormatOption = BarcodeFormatOption.CODE_128,
     val amount: Long = 0L,
     val sourcePlatform: SourcePlatformOption = SourcePlatformOption.MANUAL,
     val sourceUrl: String = "",

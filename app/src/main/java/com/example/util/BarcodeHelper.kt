@@ -56,8 +56,9 @@ object BarcodeHelper {
         }
 
         return try {
+            val quietZone = if (zxingFormat == BarcodeFormat.QR_CODE) 2 else 6
             val hints = mapOf(
-                EncodeHintType.MARGIN to 2,
+                EncodeHintType.MARGIN to quietZone,
                 EncodeHintType.CHARACTER_SET to "UTF-8"
             )
             val matrix = try {
@@ -114,9 +115,24 @@ object BarcodeHelper {
                 textRecognizer.close()
             }
 
-            val primaryBarcode = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }
+            // Sort top-to-bottom so 7-ELEVEN / FamilyMart dual-barcode screenshots map Bar 1 (top) and Bar 2 (bottom)
+            val orderedDistinctBarcodes = barcodes
+                .filter { !it.rawValue.isNullOrBlank() }
+                .sortedWith(
+                    compareBy<Barcode>(
+                        { it.boundingBox?.top ?: Int.MAX_VALUE },
+                        { it.boundingBox?.left ?: Int.MAX_VALUE }
+                    )
+                )
+                .distinctBy { it.rawValue!!.trim() }
+
+            val primaryBarcode = orderedDistinctBarcodes.getOrNull(0)
+            val secondaryBarcode = orderedDistinctBarcodes.getOrNull(1)
+
             val detectedValue = primaryBarcode?.rawValue?.trim()
             val detectedFormat = primaryBarcode?.let { mapMlKitFormat(it.format) }
+            val detectedSecondaryValue = secondaryBarcode?.rawValue?.trim()
+            val detectedSecondaryFormat = secondaryBarcode?.let { mapMlKitFormat(it.format) }
 
             if (detectedValue.isNullOrBlank() && recognizedText.isBlank()) {
                 return@withContext Result.failure(
@@ -128,7 +144,9 @@ object BarcodeHelper {
                 rawText = recognizedText,
                 defaultPlatform = SourcePlatformOption.SCREENSHOT,
                 detectedBarcode = detectedValue,
-                detectedFormat = detectedFormat
+                detectedFormat = detectedFormat,
+                detectedSecondaryBarcode = detectedSecondaryValue,
+                detectedSecondaryFormat = detectedSecondaryFormat
             )
             Result.success(draft)
         } catch (e: Exception) {

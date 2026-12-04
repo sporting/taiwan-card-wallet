@@ -59,7 +59,8 @@ service cloud.firestore {
              ]) &&
              data.keys().hasOnly([
                'userId', 'brandId', 'brandName', 'title', 'cardNumber', 'pinCode',
-               'barcodeFormat', 'initialBalance', 'remainingBalance', 'sourcePlatform',
+               'barcodeFormat', 'secondaryBarcode', 'secondaryBarcodeFormat',
+               'initialBalance', 'remainingBalance', 'sourcePlatform',
                'sourceUrl', 'expiresAtMillis', 'status', 'pinned', 'notes',
                'createdAt', 'updatedAt'
              ]) &&
@@ -70,6 +71,8 @@ service cloud.firestore {
              data.cardNumber is string && data.cardNumber.size() >= 1 && data.cardNumber.size() <= 120 &&
              data.pinCode is string && data.pinCode.size() <= 60 &&
              data.barcodeFormat is string && isValidBarcodeFormat(data.barcodeFormat) &&
+             (!('secondaryBarcode' in data) || (data.secondaryBarcode is string && data.secondaryBarcode.size() <= 120)) &&
+             (!('secondaryBarcodeFormat' in data) || (data.secondaryBarcodeFormat is string && isValidBarcodeFormat(data.secondaryBarcodeFormat))) &&
              data.initialBalance is int && data.initialBalance >= 0 && data.initialBalance <= 10000000 &&
              data.remainingBalance is int && data.remainingBalance >= 0 && data.remainingBalance <= 10000000 &&
              data.sourcePlatform is string && isValidSourcePlatform(data.sourcePlatform) &&
@@ -141,7 +144,8 @@ service cloud.firestore {
                          // Action: Edit full card details
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'brandId', 'brandName', 'title', 'cardNumber', 'pinCode',
-                           'barcodeFormat', 'initialBalance', 'remainingBalance',
+                           'barcodeFormat', 'secondaryBarcode', 'secondaryBarcodeFormat',
+                           'initialBalance', 'remainingBalance',
                            'sourcePlatform', 'sourceUrl', 'expiresAtMillis', 'status',
                            'pinned', 'notes', 'updatedAt'
                          ]) ||

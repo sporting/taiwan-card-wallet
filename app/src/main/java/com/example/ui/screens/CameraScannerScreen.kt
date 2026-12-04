@@ -13,6 +13,7 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -33,14 +34,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -57,26 +61,39 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.model.BarcodeFormatOption
+import com.example.ui.theme.MonoFontFamily
 import com.example.util.BarcodeHelper
 import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+
+data class ScannedBarcodeResult(
+    val primaryValue: String,
+    val primaryFormat: BarcodeFormatOption,
+    val secondaryValue: String = "",
+    val secondaryFormat: BarcodeFormatOption = BarcodeFormatOption.CODE_128
+)
 
 @OptIn(ExperimentalGetImage::class)
 @Composable
 fun CameraScannerScreen(
+    singleFieldLabel: String? = null,
     onBack: () -> Unit,
-    onBarcodeDetected: (rawValue: String, format: BarcodeFormatOption) -> Unit,
+    onBarcodesDetected: (ScannedBarcodeResult) -> Unit,
     onPickScreenshotInstead: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val isSingleFieldMode = singleFieldLabel != null
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -87,7 +104,14 @@ fun CameraScannerScreen(
     var permissionRequested by remember { mutableStateOf(false) }
     var torchEnabled by remember { mutableStateOf(false) }
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
-    val hasDetected = remember { AtomicBoolean(false) }
+
+    // For sequential 2-barcode scanning (e.g. 7-ELEVEN dual-bar gift cards)
+    var firstCaptured by remember { mutableStateOf<Pair<String, BarcodeFormatOption>?>(null) }
+    var awaitingSecondScan by remember { mutableStateOf(false) }
+
+    val isPaused = remember { AtomicBoolean(false) }
+    val firstValueRef = remember { AtomicReference<String?>(null) }
+    val firstFormatRef = remember { AtomicReference<BarcodeFormatOption?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -137,19 +161,89 @@ fun CameraScannerScreen(
 
                             imageAnalysis.setAnalyzer(analysisExecutor) { imageProxy ->
                                 val mediaImage = imageProxy.image
-                                if (mediaImage != null && !hasDetected.get()) {
+                                if (mediaImage != null && !isPaused.get()) {
                                     val inputImage = InputImage.fromMediaImage(
                                         mediaImage,
                                         imageProxy.imageInfo.rotationDegrees
                                     )
                                     barcodeScanner.process(inputImage)
                                         .addOnSuccessListener { barcodes ->
-                                            val match = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }
-                                            if (match != null && hasDetected.compareAndSet(false, true)) {
-                                                val raw = match.rawValue.orEmpty().trim()
-                                                val fmt = BarcodeHelper.mapMlKitFormat(match.format)
-                                                previewView.post {
-                                                    onBarcodeDetected(raw, fmt)
+                                            val distinct = barcodes
+                                                .filter { !it.rawValue.isNullOrBlank() }
+                                                .sortedWith(
+                                                    compareBy<Barcode>(
+                                                        { it.boundingBox?.top ?: Int.MAX_VALUE },
+                                                        { it.boundingBox?.left ?: Int.MAX_VALUE }
+                                                    )
+                                                )
+                                                .distinctBy { it.rawValue!!.trim() }
+
+                                            if (distinct.isEmpty()) return@addOnSuccessListener
+
+                                            val existingFirst = firstValueRef.get()
+                                            if (isSingleFieldMode) {
+                                                val match = distinct.first()
+                                                if (isPaused.compareAndSet(false, true)) {
+                                                    val raw = match.rawValue!!.trim()
+                                                    val fmt = BarcodeHelper.mapMlKitFormat(match.format)
+                                                    previewView.post {
+                                                        onBarcodesDetected(
+                                                            ScannedBarcodeResult(
+                                                                primaryValue = raw,
+                                                                primaryFormat = fmt
+                                                            )
+                                                        )
+                                                    }
+                                                }
+                                            } else if (existingFirst == null) {
+                                                if (distinct.size >= 2) {
+                                                    // Both barcodes visible in one frame! Capture both top-to-bottom immediately.
+                                                    if (isPaused.compareAndSet(false, true)) {
+                                                        val b1 = distinct[0]
+                                                        val b2 = distinct[1]
+                                                        val result = ScannedBarcodeResult(
+                                                            primaryValue = b1.rawValue!!.trim(),
+                                                            primaryFormat = BarcodeHelper.mapMlKitFormat(b1.format),
+                                                            secondaryValue = b2.rawValue!!.trim(),
+                                                            secondaryFormat = BarcodeHelper.mapMlKitFormat(b2.format)
+                                                        )
+                                                        previewView.post {
+                                                            onBarcodesDetected(result)
+                                                        }
+                                                    }
+                                                } else {
+                                                    // Captured barcode #1 — let user either finish or scan barcode #2
+                                                    if (isPaused.compareAndSet(false, true)) {
+                                                        val b1 = distinct[0]
+                                                        val raw1 = b1.rawValue!!.trim()
+                                                        val fmt1 = BarcodeHelper.mapMlKitFormat(b1.format)
+                                                        firstValueRef.set(raw1)
+                                                        firstFormatRef.set(fmt1)
+                                                        previewView.post {
+                                                            firstCaptured = raw1 to fmt1
+                                                            awaitingSecondScan = false
+                                                        }
+                                                    }
+                                                }
+                                            } else {
+                                                // Looking for barcode #2 (must differ from barcode #1)
+                                                val secondMatch = distinct.firstOrNull {
+                                                    it.rawValue!!.trim() != existingFirst
+                                                }
+                                                if (secondMatch != null && isPaused.compareAndSet(false, true)) {
+                                                    val raw2 = secondMatch.rawValue!!.trim()
+                                                    val fmt2 = BarcodeHelper.mapMlKitFormat(secondMatch.format)
+                                                    val fmt1 = firstFormatRef.get() ?: BarcodeFormatOption.CODE_128
+                                                    previewView.post {
+                                                        onBarcodesDetected(
+                                                            ScannedBarcodeResult(
+                                                                primaryValue = existingFirst,
+                                                                primaryFormat = fmt1,
+                                                                secondaryValue = raw2,
+                                                                secondaryFormat = fmt2
+                                                            )
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -184,19 +278,27 @@ fun CameraScannerScreen(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Surface(
                         modifier = Modifier
-                            .fillMaxWidth(0.84f)
-                            .height(210.dp),
+                            .fillMaxWidth(0.86f)
+                            .height(220.dp),
                         shape = RoundedCornerShape(24.dp),
                         color = Color.Transparent,
-                        border = BorderStroke(3.dp, Color(0xFF60A5FA))
+                        border = BorderStroke(
+                            width = 3.dp,
+                            color = if (awaitingSecondScan) Color(0xFF34D399) else Color(0xFF60A5FA)
+                        )
                     ) {}
-                    Spacer(modifier = Modifier.height(20.dp))
+                    Spacer(modifier = Modifier.height(18.dp))
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = Color.Black.copy(alpha = 0.62f)
+                        color = Color.Black.copy(alpha = 0.68f)
                     ) {
                         Text(
-                            text = "將 7-ELEVEN / 全家商品卡條碼或 QR Code 對準框內",
+                            text = when {
+                                singleFieldLabel != null -> singleFieldLabel
+                                awaitingSecondScan -> "請對準「第二段條碼」（已自動略過第一段）"
+                                firstCaptured != null -> "已掃到第一段條碼，請選擇繼續掃第二段或直接完成"
+                                else -> "可同時框入兩組條碼，或依序掃描 7-11 兩段條碼"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.White,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
@@ -236,7 +338,7 @@ fun CameraScannerScreen(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "您也可以改用「從相簿選擇截圖」功能，不需相機與相簿權限即可辨識電子票券。",
+                    text = "您也可以改用「從相簿選擇截圖」功能，會自動一次辨識截圖中的兩組條碼與金額。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color.White.copy(alpha = 0.78f),
                     textAlign = TextAlign.Center
@@ -314,23 +416,117 @@ fun CameraScannerScreen(
             }
         }
 
-        // Bottom Screenshot Shortcut when camera is active
+        // Bottom Controls / Dual-Barcode Step Confirmation Panel
         if (hasCameraPermission) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(20.dp)
+                    .padding(16.dp),
+                contentAlignment = Alignment.Center
             ) {
-                FilledTonalButton(
-                    onClick = onPickScreenshotInstead,
-                    modifier = Modifier
-                        .height(50.dp)
-                        .testTag("scanner_pick_screenshot_button")
-                ) {
-                    Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("改從相簿截圖匯入", fontWeight = FontWeight.SemiBold)
+                val captured = firstCaptured
+                if (captured != null && !isSingleFieldMode) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color(0xFF0F172A).copy(alpha = 0.94f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = Color(0xFF34D399),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "已掃描條碼 1（${captured.second.label}）",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Text(
+                                text = captured.first,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
+                                color = Color(0xFFCBD5E1),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+
+                            AnimatedVisibility(visible = awaitingSecondScan) {
+                                Text(
+                                    text = "正在等待掃描「條碼 2」… 請將下方第二組條碼對準綠框。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF6EE7B7)
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                if (!awaitingSecondScan) {
+                                    Button(
+                                        onClick = {
+                                            awaitingSecondScan = true
+                                            isPaused.set(false)
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("scanner_scan_second_button")
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.QrCodeScanner,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("繼續掃條碼 2")
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        onBarcodesDetected(
+                                            ScannedBarcodeResult(
+                                                primaryValue = captured.first,
+                                                primaryFormat = captured.second
+                                            )
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("scanner_finish_single_button"),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f))
+                                ) {
+                                    Text(
+                                        text = if (awaitingSecondScan) "略過，用 1 組完成" else "只有 1 組，下一步",
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    FilledTonalButton(
+                        onClick = onPickScreenshotInstead,
+                        modifier = Modifier
+                            .height(50.dp)
+                            .testTag("scanner_pick_screenshot_button")
+                    ) {
+                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("改從相簿截圖匯入（支援雙條碼）", fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }

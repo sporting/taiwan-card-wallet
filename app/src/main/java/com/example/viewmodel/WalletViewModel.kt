@@ -139,6 +139,7 @@ class WalletViewModel(
                 card.brandName.lowercase().contains(trimmedQuery) ||
                 card.title.lowercase().contains(trimmedQuery) ||
                 card.cardNumber.lowercase().contains(trimmedQuery) ||
+                card.secondaryBarcode.lowercase().contains(trimmedQuery) ||
                 card.notes.lowercase().contains(trimmedQuery)
             matchesStatus && matchesBrand && matchesQuery
         }
@@ -239,6 +240,8 @@ class WalletViewModel(
         cardNumber: String,
         pinCode: String,
         barcodeFormat: BarcodeFormatOption,
+        secondaryBarcode: String,
+        secondaryBarcodeFormat: BarcodeFormatOption,
         initialBalance: Long,
         remainingBalance: Long,
         sourcePlatform: SourcePlatformOption,
@@ -256,6 +259,8 @@ class WalletViewModel(
                 cardNumber = cardNumber,
                 pinCode = pinCode,
                 barcodeFormat = barcodeFormat,
+                secondaryBarcode = secondaryBarcode,
+                secondaryBarcodeFormat = secondaryBarcodeFormat,
                 initialBalance = initialBalance,
                 remainingBalance = remainingBalance,
                 sourcePlatform = sourcePlatform,
@@ -282,6 +287,8 @@ class WalletViewModel(
         cardNumber: String,
         pinCode: String,
         barcodeFormat: BarcodeFormatOption,
+        secondaryBarcode: String,
+        secondaryBarcodeFormat: BarcodeFormatOption,
         initialBalance: Long,
         remainingBalance: Long,
         sourcePlatform: SourcePlatformOption,
@@ -302,6 +309,8 @@ class WalletViewModel(
                 cardNumber = cardNumber,
                 pinCode = pinCode,
                 barcodeFormat = barcodeFormat,
+                secondaryBarcode = secondaryBarcode,
+                secondaryBarcodeFormat = secondaryBarcodeFormat,
                 initialBalance = initialBalance,
                 remainingBalance = remainingBalance,
                 sourcePlatform = sourcePlatform,
