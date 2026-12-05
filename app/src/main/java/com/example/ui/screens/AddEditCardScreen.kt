@@ -30,12 +30,14 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -97,9 +99,13 @@ fun AddEditCardScreen(
     draft: ParsedVoucherDraft?,
     scannedFieldUpdate: ScannedFieldUpdate?,
     onScannedFieldConsumed: () -> Unit,
+    scannedScreenshotBarcodes: ScannedBarcodeResult?,
+    onScannedScreenshotBarcodesConsumed: () -> Unit,
+    isProcessingScreenshot: Boolean,
     isSaving: Boolean,
     onBack: () -> Unit,
     onLaunchScannerForField: (BarcodeFieldTarget) -> Unit,
+    onPickScreenshotForBarcodes: () -> Unit,
     onSave: (
         brandId: String,
         brandName: String,
@@ -205,6 +211,22 @@ fun AddEditCardScreen(
                 }
             }
             onScannedFieldConsumed()
+        }
+    }
+
+    // Apply dual-barcode screenshot scan inside Add/Edit without wiping user's existing title/balance
+    LaunchedEffect(scannedScreenshotBarcodes) {
+        if (scannedScreenshotBarcodes != null) {
+            if (scannedScreenshotBarcodes.primaryValue.isNotBlank()) {
+                cardNumber = scannedScreenshotBarcodes.primaryValue.take(120)
+                barcodeFormat = scannedScreenshotBarcodes.primaryFormat
+            }
+            if (scannedScreenshotBarcodes.secondaryValue.isNotBlank()) {
+                secondaryBarcode = scannedScreenshotBarcodes.secondaryValue.take(120)
+                secondaryBarcodeFormat = scannedScreenshotBarcodes.secondaryFormat
+                showSecondarySection = true
+            }
+            onScannedScreenshotBarcodesConsumed()
         }
     }
 
@@ -356,6 +378,34 @@ fun AddEditCardScreen(
                     .fillMaxWidth()
                     .testTag("card_title_input")
             )
+
+            // Quick Screenshot Dual-Barcode Auto-Fill (especially helpful in Edit mode or when adding Bar 2 from same-device screenshot)
+            FilledTonalButton(
+                onClick = onPickScreenshotForBarcodes,
+                enabled = !isProcessingScreenshot && !isSaving,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("form_pick_screenshot_barcodes_button"),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                if (isProcessingScreenshot) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("正在辨識截圖中的雙條碼…")
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.PhotoLibrary,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("從相簿截圖自動掃入條碼 1 ＆ 2")
+                }
+            }
 
             // 3. Primary Barcode (條碼 1)
             Surface(

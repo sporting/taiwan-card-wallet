@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.Manifest
 import android.content.pm.PackageManager
 import android.util.Log
+import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
@@ -11,6 +12,8 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedVisibility
@@ -69,11 +72,14 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.model.BarcodeFormatOption
 import com.example.ui.theme.MonoFontFamily
 import com.example.util.BarcodeHelper
+import com.example.util.DecodedBarcodeHit
+import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 data class ScannedBarcodeResult(
@@ -105,13 +111,17 @@ fun CameraScannerScreen(
     var torchEnabled by remember { mutableStateOf(false) }
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
 
-    // For sequential 2-barcode scanning (e.g. 7-ELEVEN dual-bar gift cards)
+    // For dual-barcode scanning (simultaneous capture or sequential 1 -> 2)
     var firstCaptured by remember { mutableStateOf<Pair<String, BarcodeFormatOption>?>(null) }
     var awaitingSecondScan by remember { mutableStateOf(false) }
+    var autoSearchingSecond by remember { mutableStateOf(false) }
 
     val isPaused = remember { AtomicBoolean(false) }
     val firstValueRef = remember { AtomicReference<String?>(null) }
     val firstFormatRef = remember { AtomicReference<BarcodeFormatOption?>(null) }
+    val firstTopYRef = remember { AtomicLong(Long.MAX_VALUE) }
+    val firstSeenAtMsRef = remember { AtomicLong(0L) }
+    val lastZxingRunAtMs = remember { AtomicLong(0L) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -133,7 +143,12 @@ fun CameraScannerScreen(
     ) {
         if (hasCameraPermission) {
             val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
-            val barcodeScanner = remember { BarcodeScanning.getClient() }
+            val barcodeScanner = remember {
+                val options = BarcodeScannerOptions.Builder()
+                    .setBarcodeFormats(Barcode.FORMAT_ALL_FORMATS)
+                    .build()
+                BarcodeScanning.getClient(options)
+            }
 
             DisposableEffect(Unit) {
                 onDispose {
@@ -155,94 +170,164 @@ fun CameraScannerScreen(
                             val preview = Preview.Builder().build().also {
                                 it.surfaceProvider = previewView.surfaceProvider
                             }
+                            val resolutionSelector = ResolutionSelector.Builder()
+                                .setResolutionStrategy(
+                                    ResolutionStrategy(
+                                        Size(1280, 720),
+                                        ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                                    )
+                                )
+                                .build()
                             val imageAnalysis = ImageAnalysis.Builder()
+                                .setResolutionSelector(resolutionSelector)
                                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                                 .build()
 
                             imageAnalysis.setAnalyzer(analysisExecutor) { imageProxy ->
                                 val mediaImage = imageProxy.image
                                 if (mediaImage != null && !isPaused.get()) {
-                                    val inputImage = InputImage.fromMediaImage(
-                                        mediaImage,
-                                        imageProxy.imageInfo.rotationDegrees
-                                    )
+                                    val rotation = imageProxy.imageInfo.rotationDegrees
+                                    val yPlane = imageProxy.planes.firstOrNull()
+                                    val yRowStride = yPlane?.rowStride ?: 0
+                                    val imgWidth = imageProxy.width
+                                    val imgHeight = imageProxy.height
+                                    // Copy Y-plane bytes only periodically for ZXing multi-band fallback
+                                    val nowMs = System.currentTimeMillis()
+                                    val shouldExtractY = !isSingleFieldMode &&
+                                        yPlane != null &&
+                                        (nowMs - lastZxingRunAtMs.get() >= 250L)
+                                    val yCopy: ByteArray? = if (shouldExtractY && yPlane != null) {
+                                        val buf = yPlane.buffer
+                                        val bytes = ByteArray(buf.remaining())
+                                        buf.get(bytes)
+                                        buf.rewind()
+                                        bytes
+                                    } else {
+                                        null
+                                    }
+
+                                    val inputImage = InputImage.fromMediaImage(mediaImage, rotation)
                                     barcodeScanner.process(inputImage)
                                         .addOnSuccessListener { barcodes ->
-                                            val distinct = barcodes
-                                                .filter { !it.rawValue.isNullOrBlank() }
-                                                .sortedWith(
-                                                    compareBy<Barcode>(
-                                                        { it.boundingBox?.top ?: Int.MAX_VALUE },
-                                                        { it.boundingBox?.left ?: Int.MAX_VALUE }
+                                            val merged = LinkedHashMap<String, DecodedBarcodeHit>()
+                                            barcodes.forEach { b ->
+                                                val raw = b.rawValue?.trim().orEmpty()
+                                                if (raw.isNotBlank()) {
+                                                    merged[raw] = DecodedBarcodeHit(
+                                                        rawValue = raw,
+                                                        format = BarcodeHelper.mapMlKitFormat(b.format),
+                                                        detectedSymbology = "MLKIT_${b.format}",
+                                                        topY = b.boundingBox?.top ?: Int.MAX_VALUE,
+                                                        leftX = b.boundingBox?.left ?: Int.MAX_VALUE
                                                     )
-                                                )
-                                                .distinctBy { it.rawValue!!.trim() }
+                                                }
+                                            }
 
+                                            // If ML Kit found < 2 barcodes, run fast ZXing multi-band scan on the upright Y-plane
+                                            if (!isSingleFieldMode && merged.size < 2 && yCopy != null) {
+                                                lastZxingRunAtMs.set(System.currentTimeMillis())
+                                                val zxingHits = BarcodeHelper.decodeBarcodesFromYPlane(
+                                                    yBytes = yCopy,
+                                                    rowStride = yRowStride,
+                                                    width = imgWidth,
+                                                    height = imgHeight,
+                                                    rotationDegrees = rotation
+                                                )
+                                                zxingHits.forEach { hit ->
+                                                    if (!merged.containsKey(hit.rawValue)) {
+                                                        merged[hit.rawValue] = hit
+                                                    }
+                                                }
+                                            }
+
+                                            val distinct = merged.values.sortedWith(
+                                                compareBy<DecodedBarcodeHit>({ it.topY }, { it.leftX })
+                                            )
                                             if (distinct.isEmpty()) return@addOnSuccessListener
 
                                             val existingFirst = firstValueRef.get()
                                             if (isSingleFieldMode) {
                                                 val match = distinct.first()
                                                 if (isPaused.compareAndSet(false, true)) {
-                                                    val raw = match.rawValue!!.trim()
-                                                    val fmt = BarcodeHelper.mapMlKitFormat(match.format)
                                                     previewView.post {
                                                         onBarcodesDetected(
                                                             ScannedBarcodeResult(
-                                                                primaryValue = raw,
-                                                                primaryFormat = fmt
+                                                                primaryValue = match.rawValue,
+                                                                primaryFormat = match.format
                                                             )
                                                         )
+                                                    }
+                                                }
+                                            } else if (distinct.size >= 2 && existingFirst == null) {
+                                                // Both barcodes decoded simultaneously in one frame!
+                                                if (isPaused.compareAndSet(false, true)) {
+                                                    val b1 = distinct[0]
+                                                    val b2 = distinct[1]
+                                                    val result = ScannedBarcodeResult(
+                                                        primaryValue = b1.rawValue,
+                                                        primaryFormat = b1.format,
+                                                        secondaryValue = b2.rawValue,
+                                                        secondaryFormat = b2.format
+                                                    )
+                                                    previewView.post {
+                                                        onBarcodesDetected(result)
                                                     }
                                                 }
                                             } else if (existingFirst == null) {
-                                                if (distinct.size >= 2) {
-                                                    // Both barcodes visible in one frame! Capture both top-to-bottom immediately.
-                                                    if (isPaused.compareAndSet(false, true)) {
-                                                        val b1 = distinct[0]
-                                                        val b2 = distinct[1]
-                                                        val result = ScannedBarcodeResult(
-                                                            primaryValue = b1.rawValue!!.trim(),
-                                                            primaryFormat = BarcodeHelper.mapMlKitFormat(b1.format),
-                                                            secondaryValue = b2.rawValue!!.trim(),
-                                                            secondaryFormat = BarcodeHelper.mapMlKitFormat(b2.format)
-                                                        )
-                                                        previewView.post {
-                                                            onBarcodesDetected(result)
-                                                        }
-                                                    }
-                                                } else {
-                                                    // Captured barcode #1 — let user either finish or scan barcode #2
-                                                    if (isPaused.compareAndSet(false, true)) {
-                                                        val b1 = distinct[0]
-                                                        val raw1 = b1.rawValue!!.trim()
-                                                        val fmt1 = BarcodeHelper.mapMlKitFormat(b1.format)
-                                                        firstValueRef.set(raw1)
-                                                        firstFormatRef.set(fmt1)
-                                                        previewView.post {
-                                                            firstCaptured = raw1 to fmt1
-                                                            awaitingSecondScan = false
-                                                        }
+                                                // Saw 1 barcode: start brief 500ms grace window to catch barcode #2 automatically
+                                                val b1 = distinct[0]
+                                                if (firstValueRef.compareAndSet(null, b1.rawValue)) {
+                                                    firstFormatRef.set(b1.format)
+                                                    firstTopYRef.set(b1.topY.toLong())
+                                                    firstSeenAtMsRef.set(System.currentTimeMillis())
+                                                    previewView.post {
+                                                        autoSearchingSecond = true
                                                     }
                                                 }
                                             } else {
-                                                // Looking for barcode #2 (must differ from barcode #1)
+                                                // Check if a second distinct barcode appeared!
                                                 val secondMatch = distinct.firstOrNull {
-                                                    it.rawValue!!.trim() != existingFirst
+                                                    it.rawValue != existingFirst
                                                 }
                                                 if (secondMatch != null && isPaused.compareAndSet(false, true)) {
-                                                    val raw2 = secondMatch.rawValue!!.trim()
-                                                    val fmt2 = BarcodeHelper.mapMlKitFormat(secondMatch.format)
                                                     val fmt1 = firstFormatRef.get() ?: BarcodeFormatOption.CODE_128
-                                                    previewView.post {
-                                                        onBarcodesDetected(
-                                                            ScannedBarcodeResult(
-                                                                primaryValue = existingFirst,
-                                                                primaryFormat = fmt1,
-                                                                secondaryValue = raw2,
-                                                                secondaryFormat = fmt2
-                                                            )
+                                                    val top1 = firstTopYRef.get()
+                                                    // Preserve top-to-bottom ordering if both are from the same scene
+                                                    val orderedResult = if (
+                                                        top1 < Long.MAX_VALUE &&
+                                                        secondMatch.topY < top1 &&
+                                                        firstCaptured == null
+                                                    ) {
+                                                        ScannedBarcodeResult(
+                                                            primaryValue = secondMatch.rawValue,
+                                                            primaryFormat = secondMatch.format,
+                                                            secondaryValue = existingFirst,
+                                                            secondaryFormat = fmt1
                                                         )
+                                                    } else {
+                                                        ScannedBarcodeResult(
+                                                            primaryValue = existingFirst,
+                                                            primaryFormat = fmt1,
+                                                            secondaryValue = secondMatch.rawValue,
+                                                            secondaryFormat = secondMatch.format
+                                                        )
+                                                    }
+                                                    previewView.post {
+                                                        autoSearchingSecond = false
+                                                        onBarcodesDetected(orderedResult)
+                                                    }
+                                                } else if (
+                                                    firstCaptured == null &&
+                                                    System.currentTimeMillis() - firstSeenAtMsRef.get() >= 550L
+                                                ) {
+                                                    // Grace window elapsed with only 1 barcode visible -> show manual step 2 controls
+                                                    if (isPaused.compareAndSet(false, true)) {
+                                                        val fmt1 = firstFormatRef.get() ?: BarcodeFormatOption.CODE_128
+                                                        previewView.post {
+                                                            autoSearchingSecond = false
+                                                            firstCaptured = existingFirst to fmt1
+                                                            awaitingSecondScan = false
+                                                        }
                                                     }
                                                 }
                                             }
@@ -295,6 +380,7 @@ fun CameraScannerScreen(
                         Text(
                             text = when {
                                 singleFieldLabel != null -> singleFieldLabel
+                                autoSearchingSecond -> "已掃到條碼 1，正在自動尋找第二段條碼…"
                                 awaitingSecondScan -> "請對準「第二段條碼」（已自動略過第一段）"
                                 firstCaptured != null -> "已掃到第一段條碼，請選擇繼續掃第二段或直接完成"
                                 else -> "可同時框入兩組條碼，或依序掃描 7-11 兩段條碼"
