@@ -15,6 +15,7 @@ import com.example.data.model.ShareScope
 import com.example.data.model.SourcePlatformOption
 import com.example.data.model.TransactionType
 import com.example.data.model.UiState
+import com.example.data.model.VoucherType
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -40,6 +41,9 @@ enum class WalletStatusFilter(val label: String) {
 
 data class WalletSummary(
     val totalActiveBalance: Long = 0L,
+    val activeBalanceCardCount: Int = 0,
+    val activeItemVoucherCardCount: Int = 0,
+    val activeItemVoucherUnits: Long = 0L,
     val activeCardCount: Int = 0,
     val expiringSoonCount: Int = 0,
     val expiredCount: Int = 0,
@@ -65,6 +69,12 @@ class WalletViewModel(
 
     private val _pendingDraft = MutableStateFlow<ParsedVoucherDraft?>(null)
     val pendingDraft: StateFlow<ParsedVoucherDraft?> = _pendingDraft.asStateFlow()
+
+    private val _batchDrafts = MutableStateFlow<List<ParsedVoucherDraft>>(emptyList())
+    val batchDrafts: StateFlow<List<ParsedVoucherDraft>> = _batchDrafts.asStateFlow()
+
+    private val _checkoutQueueIds = MutableStateFlow<List<String>>(emptyList())
+    val checkoutQueueIds: StateFlow<List<String>> = _checkoutQueueIds.asStateFlow()
 
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
@@ -102,8 +112,13 @@ class WalletViewModel(
             val cards = (state as? UiState.Success)?.data ?: emptyList()
             val now = System.currentTimeMillis()
             val activeCards = cards.filter { it.cardStatus == CardStatus.ACTIVE }
+            val balanceCards = activeCards.filter { !it.isItemVoucher }
+            val itemCards = activeCards.filter { it.isItemVoucher }
             WalletSummary(
-                totalActiveBalance = activeCards.sumOf { it.remainingBalance },
+                totalActiveBalance = balanceCards.sumOf { it.remainingBalance },
+                activeBalanceCardCount = balanceCards.size,
+                activeItemVoucherCardCount = itemCards.size,
+                activeItemVoucherUnits = itemCards.sumOf { it.remainingBalance },
                 activeCardCount = activeCards.size,
                 expiringSoonCount = activeCards.count { it.isExpiringSoon(30L, now) },
                 expiredCount = activeCards.count { it.isExpired(now) },
@@ -225,6 +240,14 @@ class WalletViewModel(
         _pendingDraft.value = draft
     }
 
+    fun setBatchDrafts(drafts: List<ParsedVoucherDraft>) {
+        _batchDrafts.value = drafts
+    }
+
+    fun setCheckoutQueueIds(cardIds: List<String>) {
+        _checkoutQueueIds.value = cardIds.distinct()
+    }
+
     fun consumeSnackbar() {
         _snackbarMessage.value = null
     }
@@ -242,6 +265,8 @@ class WalletViewModel(
         barcodeFormat: BarcodeFormatOption,
         secondaryBarcode: String,
         secondaryBarcodeFormat: BarcodeFormatOption,
+        voucherType: VoucherType,
+        unitLabel: String,
         initialBalance: Long,
         remainingBalance: Long,
         sourcePlatform: SourcePlatformOption,
@@ -261,6 +286,8 @@ class WalletViewModel(
                 barcodeFormat = barcodeFormat,
                 secondaryBarcode = secondaryBarcode,
                 secondaryBarcodeFormat = secondaryBarcodeFormat,
+                voucherType = voucherType,
+                unitLabel = unitLabel,
                 initialBalance = initialBalance,
                 remainingBalance = remainingBalance,
                 sourcePlatform = sourcePlatform,
@@ -279,6 +306,24 @@ class WalletViewModel(
         }
     }
 
+    fun saveBatchCards(
+        drafts: List<ParsedVoucherDraft>,
+        onSaved: () -> Unit
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.addCardsBatch(drafts)
+            _isSaving.value = false
+            result.onSuccess { savedCount ->
+                _batchDrafts.value = emptyList()
+                _snackbarMessage.value = "已一次收納 $savedCount 張票券至拾券！"
+                onSaved()
+            }.onFailure { err ->
+                _snackbarMessage.value = err.localizedMessage ?: "批次儲存失敗，請稍後再試"
+            }
+        }
+    }
+
     fun updateExistingCard(
         cardId: String,
         brandId: String,
@@ -289,6 +334,8 @@ class WalletViewModel(
         barcodeFormat: BarcodeFormatOption,
         secondaryBarcode: String,
         secondaryBarcodeFormat: BarcodeFormatOption,
+        voucherType: VoucherType,
+        unitLabel: String,
         initialBalance: Long,
         remainingBalance: Long,
         sourcePlatform: SourcePlatformOption,
@@ -311,6 +358,8 @@ class WalletViewModel(
                 barcodeFormat = barcodeFormat,
                 secondaryBarcode = secondaryBarcode,
                 secondaryBarcodeFormat = secondaryBarcodeFormat,
+                voucherType = voucherType,
+                unitLabel = unitLabel,
                 initialBalance = initialBalance,
                 remainingBalance = remainingBalance,
                 sourcePlatform = sourcePlatform,
@@ -322,7 +371,7 @@ class WalletViewModel(
             )
             _isSaving.value = false
             result.onSuccess {
-                _snackbarMessage.value = "已更新卡片資訊"
+                _snackbarMessage.value = "已更新票券資訊"
                 onSaved()
             }.onFailure { err ->
                 _snackbarMessage.value = err.localizedMessage ?: "更新失敗，請稍後再試"
@@ -334,20 +383,23 @@ class WalletViewModel(
         card: GiftCard,
         type: TransactionType,
         amount: Long,
-        note: String
+        note: String,
+        onSuccess: (() -> Unit)? = null
     ) {
         viewModelScope.launch {
             _isSaving.value = true
             val result = repository.recordBalanceChange(card, type, amount, note)
             _isSaving.value = false
             result.onSuccess {
+                val formatted = card.formattedAmount(amount)
                 _snackbarMessage.value = when (type) {
-                    TransactionType.SPEND -> "已扣抵 NT$ $amount"
-                    TransactionType.TOP_UP -> "已加值 NT$ $amount"
-                    TransactionType.ADJUST -> "已校正餘額為 NT$ $amount"
+                    TransactionType.SPEND -> if (card.isItemVoucher) "已兌換 $formatted" else "已扣抵 $formatted"
+                    TransactionType.TOP_UP -> if (card.isItemVoucher) "已增加 $formatted" else "已加值 $formatted"
+                    TransactionType.ADJUST -> if (card.isItemVoucher) "已校正剩餘 $formatted" else "已校正餘額為 $formatted"
                 }
+                onSuccess?.invoke()
             }.onFailure { err ->
-                _snackbarMessage.value = err.localizedMessage ?: "餘額更新失敗"
+                _snackbarMessage.value = err.localizedMessage ?: "更新失敗"
             }
         }
     }
@@ -403,7 +455,7 @@ class WalletViewModel(
             result.onSuccess {
                 _snackbarMessage.value = when (status) {
                     CardStatus.DEPLETED -> "已標記為已用完"
-                    CardStatus.ARCHIVED -> "已封存此商品卡"
+                    CardStatus.ARCHIVED -> "已封存此票券"
                     CardStatus.ACTIVE -> "已恢復為可使用狀態"
                 }
             }.onFailure { err ->
@@ -418,10 +470,24 @@ class WalletViewModel(
             val result = repository.deleteCard(cardId)
             _isSaving.value = false
             result.onSuccess {
-                _snackbarMessage.value = "已刪除此商品卡"
+                _snackbarMessage.value = "已刪除此票券"
                 onDeleted()
             }.onFailure { err ->
                 _snackbarMessage.value = err.localizedMessage ?: "刪除失敗"
+            }
+        }
+    }
+
+    fun deleteAccountAndData(onDeleted: () -> Unit) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.deleteAllUserDataAndAccount()
+            _isSaving.value = false
+            result.onSuccess {
+                _snackbarMessage.value = "已永久刪除帳號與所有雲端票券資料"
+                onDeleted()
+            }.onFailure { err ->
+                _snackbarMessage.value = err.localizedMessage ?: "刪除帳號失敗，請重新登入後再試"
             }
         }
     }

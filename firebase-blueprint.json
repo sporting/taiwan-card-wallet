@@ -43,13 +43,22 @@
           "enum": ["CODE_128", "QR_CODE", "EAN_13", "CODE_39", "NONE"],
           "description": "Optional rendering format for the secondary barcode."
         },
+        "voucherType": {
+          "type": "string",
+          "enum": ["BALANCE", "ITEM_COUNT"],
+          "description": "Whether the voucher tracks NT$ monetary balance or discrete item count (e.g., tea eggs, coffee cups)."
+        },
+        "unitLabel": {
+          "type": "string",
+          "description": "Unit suffix for ITEM_COUNT vouchers (e.g., 顆, 杯, 份, 支)."
+        },
         "initialBalance": {
           "type": "integer",
-          "description": "Original face value in New Taiwan Dollars (NT$)."
+          "description": "Original face value in New Taiwan Dollars (NT$) or original item count."
         },
         "remainingBalance": {
           "type": "integer",
-          "description": "Current remaining balance in New Taiwan Dollars (NT$)."
+          "description": "Current remaining balance in New Taiwan Dollars (NT$) or remaining item count."
         },
         "sourcePlatform": {
           "type": "string",

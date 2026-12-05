@@ -65,14 +65,18 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.auth.signOutUser
 import com.example.data.firestore.GiftCardRepository
+import com.example.data.model.CardStatus
 import com.example.data.model.ParsedVoucherDraft
 import com.example.data.model.SourcePlatformOption
+import com.example.data.model.TransactionType
 import com.example.data.model.UiState
 import com.example.ui.screens.AddEditCardScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BarcodeFieldTarget
+import com.example.ui.screens.BatchImportReviewScreen
 import com.example.ui.screens.CameraScannerScreen
 import com.example.ui.screens.CardDetailScreen
+import com.example.ui.screens.CheckoutCarouselScreen
 import com.example.ui.screens.InsightsScreen
 import com.example.ui.screens.ScannedBarcodeResult
 import com.example.ui.screens.ScannedFieldUpdate
@@ -95,6 +99,8 @@ private const val ROUTE_ADD = "add"
 private const val ROUTE_EDIT = "edit/{cardId}"
 private const val ROUTE_SMS_IMPORT = "sms_import"
 private const val ROUTE_SCANNER = "scanner"
+private const val ROUTE_BATCH_IMPORT = "batch_import"
+private const val ROUTE_CHECKOUT = "checkout"
 
 class MainActivity : ComponentActivity() {
 
@@ -203,33 +209,64 @@ private fun AuthenticatedWalletApp(
     val transactionsState by walletViewModel.selectedCardTransactions.collectAsStateWithLifecycle()
     val shareLogsState by walletViewModel.selectedCardShareLogs.collectAsStateWithLifecycle()
     val pendingDraft by walletViewModel.pendingDraft.collectAsStateWithLifecycle()
+    val batchDrafts by walletViewModel.batchDrafts.collectAsStateWithLifecycle()
+    val checkoutQueueIds by walletViewModel.checkoutQueueIds.collectAsStateWithLifecycle()
     val snackbarMessage by walletViewModel.snackbarMessage.collectAsStateWithLifecycle()
     val isSaving by walletViewModel.isSaving.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var showImportSheet by remember { mutableStateOf(false) }
     var isProcessingImage by remember { mutableStateOf(false) }
+    var imageProcessingLabel by remember { mutableStateOf("正在辨識截圖中的條碼與金額…") }
     var pendingSmsText by remember { mutableStateOf<String?>(null) }
     var activeScanTarget by remember { mutableStateOf<BarcodeFieldTarget?>(null) }
     var pendingScannedField by remember { mutableStateOf<ScannedFieldUpdate?>(null) }
     var pendingFormScreenshotBarcodes by remember { mutableStateOf<ScannedBarcodeResult?>(null) }
 
-    // Zero-permission Android Photo Picker for importing gift card screenshots (full draft)
+    // Zero-permission Android Photo Picker supporting single or multi-select (up to 20 screenshots)
     val screenshotPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 20)
+    ) { uris ->
+        if (uris.isNotEmpty()) {
             scope.launch {
                 isProcessingImage = true
-                val result = BarcodeHelper.analyzeVoucherScreenshot(context, uri)
-                isProcessingImage = false
-                result.onSuccess { draft ->
-                    walletViewModel.setPendingDraft(draft)
-                    navController.navigate(ROUTE_ADD)
-                }.onFailure { err ->
-                    walletViewModel.postMessage(
-                        err.localizedMessage ?: "截圖中未找到可辨識的條碼或票券資訊"
-                    )
+                if (uris.size == 1) {
+                    imageProcessingLabel = "正在辨識截圖中的雙條碼與金額…"
+                    val result = BarcodeHelper.analyzeVoucherScreenshot(context, uris.first())
+                    isProcessingImage = false
+                    result.onSuccess { draft ->
+                        walletViewModel.setPendingDraft(draft)
+                        navController.navigate(ROUTE_ADD)
+                    }.onFailure { err ->
+                        walletViewModel.postMessage(
+                            err.localizedMessage ?: "截圖中未找到可辨識的條碼或票券資訊"
+                        )
+                    }
+                } else {
+                    val collectedDrafts = mutableListOf<ParsedVoucherDraft>()
+                    uris.forEachIndexed { idx, uri ->
+                        imageProcessingLabel = "正在批次辨識第 ${idx + 1} / ${uris.size} 張截圖…"
+                        val res = BarcodeHelper.analyzeVoucherScreenshot(context, uri)
+                        res.onSuccess { draft ->
+                            collectedDrafts.add(draft)
+                        }.onFailure {
+                            collectedDrafts.add(
+                                ParsedVoucherDraft(
+                                    brandId = "other",
+                                    brandName = "其他台灣商家",
+                                    title = "第 ${idx + 1} 張截圖（未辨識出條碼）",
+                                    sourcePlatform = SourcePlatformOption.SCREENSHOT
+                                )
+                            )
+                        }
+                    }
+                    isProcessingImage = false
+                    if (collectedDrafts.isEmpty()) {
+                        walletViewModel.postMessage("選取的截圖中皆未找到可辨識的條碼")
+                    } else {
+                        walletViewModel.setBatchDrafts(collectedDrafts)
+                        navController.navigate(ROUTE_BATCH_IMPORT)
+                    }
                 }
             }
         }
@@ -454,6 +491,7 @@ private fun AuthenticatedWalletApp(
                                 selectedBrandId = selectedBrandId,
                                 statusFilter = statusFilter,
                                 isProcessingImage = isProcessingImage,
+                                imageProcessingLabel = imageProcessingLabel,
                                 showImportSheet = showImportSheet,
                                 onDismissImportSheet = { showImportSheet = false },
                                 onOpenImportSheet = { showImportSheet = true },
@@ -465,6 +503,14 @@ private fun AuthenticatedWalletApp(
                                     navController.navigate("detail/${card.id}")
                                 },
                                 onTogglePin = walletViewModel::togglePin,
+                                onStartMultiCheckout = { queueIds ->
+                                    if (queueIds.isEmpty()) {
+                                        walletViewModel.postMessage("目前沒有可供連續刷卡的有效票券")
+                                    } else {
+                                        walletViewModel.setCheckoutQueueIds(queueIds)
+                                        navController.navigate(ROUTE_CHECKOUT)
+                                    }
+                                },
                                 onLaunchCameraScan = {
                                     activeScanTarget = null
                                     navController.navigate(ROUTE_SCANNER)
@@ -484,6 +530,7 @@ private fun AuthenticatedWalletApp(
                         composable(ROUTE_INSIGHTS) {
                             InsightsScreen(
                                 cardsState = cardsState,
+                                isSaving = isSaving,
                                 onCardClick = { card ->
                                     walletViewModel.selectCard(card.id)
                                     navController.navigate("detail/${card.id}")
@@ -493,6 +540,14 @@ private fun AuthenticatedWalletApp(
                                         credentialManager = credentialManager,
                                         scope = scope
                                     )
+                                },
+                                onDeleteAccountClick = {
+                                    walletViewModel.deleteAccountAndData {
+                                        signOutUser(
+                                            credentialManager = credentialManager,
+                                            scope = scope
+                                        )
+                                    }
                                 }
                             )
                         }
@@ -514,7 +569,9 @@ private fun AuthenticatedWalletApp(
                                 onBack = { navController.popBackStack() },
                                 onEdit = { navController.navigate("edit/$cardId") },
                                 onTogglePin = walletViewModel::togglePin,
-                                onRecordTransaction = walletViewModel::recordTransaction,
+                                onRecordTransaction = { targetCard, txType, amt, note ->
+                                    walletViewModel.recordTransaction(targetCard, txType, amt, note)
+                                },
                                 onShareWithLog = walletViewModel::shareCardWithLog,
                                 onUpdateStatus = walletViewModel::markStatus,
                                 onDelete = { id ->
@@ -522,7 +579,65 @@ private fun AuthenticatedWalletApp(
                                         navController.popBackStack()
                                     }
                                 },
+                                onStartMultiCheckout = { startCard ->
+                                    val sameBrandOthers = allCards.filter {
+                                        it.id != startCard.id &&
+                                            it.cardStatus == CardStatus.ACTIVE &&
+                                            it.brandId == startCard.brandId
+                                    }
+                                    val fallbackOthers = if (sameBrandOthers.isNotEmpty()) {
+                                        sameBrandOthers
+                                    } else {
+                                        allCards.filter {
+                                            it.id != startCard.id && it.cardStatus == CardStatus.ACTIVE
+                                        }
+                                    }
+                                    val queue = listOf(startCard.id) + fallbackOthers.map { it.id }
+                                    walletViewModel.setCheckoutQueueIds(queue)
+                                    navController.navigate(ROUTE_CHECKOUT)
+                                },
                                 onCopyFeedback = walletViewModel::postMessage
+                            )
+                        }
+
+                        composable(ROUTE_CHECKOUT) {
+                            val cardsById = remember(allCards) { allCards.associateBy { it.id } }
+                            val queuedCards = remember(checkoutQueueIds, cardsById) {
+                                checkoutQueueIds.mapNotNull { cardsById[it] }
+                            }
+                            CheckoutCarouselScreen(
+                                cards = queuedCards,
+                                isSaving = isSaving,
+                                onBack = { navController.popBackStack() },
+                                onDeductCard = { targetCard, amount, note, onDone ->
+                                    walletViewModel.recordTransaction(
+                                        card = targetCard,
+                                        type = TransactionType.SPEND,
+                                        amount = amount,
+                                        note = note,
+                                        onSuccess = onDone
+                                    )
+                                },
+                                onOpenCardDetail = { id ->
+                                    walletViewModel.selectCard(id)
+                                    navController.navigate("detail/$id")
+                                }
+                            )
+                        }
+
+                        composable(ROUTE_BATCH_IMPORT) {
+                            BatchImportReviewScreen(
+                                initialDrafts = batchDrafts,
+                                isSaving = isSaving,
+                                onBack = {
+                                    walletViewModel.setBatchDrafts(emptyList())
+                                    navController.popBackStack()
+                                },
+                                onSaveSelected = { selectedDrafts ->
+                                    walletViewModel.saveBatchCards(selectedDrafts) {
+                                        navController.popBackStack(ROUTE_WALLET, inclusive = false)
+                                    }
+                                }
                             )
                         }
 
@@ -547,7 +662,7 @@ private fun AuthenticatedWalletApp(
                                     navController.navigate(ROUTE_SCANNER)
                                 },
                                 onPickScreenshotForBarcodes = launchFormScreenshotPicker,
-                                onSave = { brandId, brandName, title, cardNumber, pinCode, barcodeFormat, secondaryBarcode, secondaryBarcodeFormat, initialBalance, remainingBalance, sourcePlatform, sourceUrl, expiresAtMillis, _, _, notes ->
+                                onSave = { brandId, brandName, title, cardNumber, pinCode, barcodeFormat, secondaryBarcode, secondaryBarcodeFormat, voucherType, unitLabel, initialBalance, remainingBalance, sourcePlatform, sourceUrl, expiresAtMillis, _, _, notes ->
                                     walletViewModel.saveNewCard(
                                         brandId = brandId,
                                         brandName = brandName,
@@ -557,6 +672,8 @@ private fun AuthenticatedWalletApp(
                                         barcodeFormat = barcodeFormat,
                                         secondaryBarcode = secondaryBarcode,
                                         secondaryBarcodeFormat = secondaryBarcodeFormat,
+                                        voucherType = voucherType,
+                                        unitLabel = unitLabel,
                                         initialBalance = initialBalance,
                                         remainingBalance = remainingBalance,
                                         sourcePlatform = sourcePlatform,
@@ -595,7 +712,7 @@ private fun AuthenticatedWalletApp(
                                     navController.navigate(ROUTE_SCANNER)
                                 },
                                 onPickScreenshotForBarcodes = launchFormScreenshotPicker,
-                                onSave = { brandId, brandName, title, cardNumber, pinCode, barcodeFormat, secondaryBarcode, secondaryBarcodeFormat, initialBalance, remainingBalance, sourcePlatform, sourceUrl, expiresAtMillis, status, pinned, notes ->
+                                onSave = { brandId, brandName, title, cardNumber, pinCode, barcodeFormat, secondaryBarcode, secondaryBarcodeFormat, voucherType, unitLabel, initialBalance, remainingBalance, sourcePlatform, sourceUrl, expiresAtMillis, status, pinned, notes ->
                                     walletViewModel.updateExistingCard(
                                         cardId = cardId,
                                         brandId = brandId,
@@ -606,6 +723,8 @@ private fun AuthenticatedWalletApp(
                                         barcodeFormat = barcodeFormat,
                                         secondaryBarcode = secondaryBarcode,
                                         secondaryBarcodeFormat = secondaryBarcodeFormat,
+                                        voucherType = voucherType,
+                                        unitLabel = unitLabel,
                                         initialBalance = initialBalance,
                                         remainingBalance = remainingBalance,
                                         sourcePlatform = sourcePlatform,
@@ -678,6 +797,8 @@ private fun AuthenticatedWalletApp(
                                             barcodeFormat = scanned.primaryFormat,
                                             secondaryBarcode = scanned.secondaryValue,
                                             secondaryBarcodeFormat = scanned.secondaryFormat,
+                                            voucherType = parsed.voucherType,
+                                            unitLabel = parsed.unitLabel,
                                             amount = parsed.amount,
                                             sourcePlatform = SourcePlatformOption.CAMERA_SCAN,
                                             sourceUrl = parsed.sourceUrl,

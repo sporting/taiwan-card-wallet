@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -127,7 +128,8 @@ fun CardDetailScreen(
     ) -> Unit,
     onUpdateStatus: (GiftCard, CardStatus) -> Unit,
     onDelete: (String) -> Unit,
-    onCopyFeedback: (String) -> Unit
+    onCopyFeedback: (String) -> Unit,
+    onStartMultiCheckout: (GiftCard) -> Unit
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -299,12 +301,12 @@ fun CardDetailScreen(
                                 }
                                 Column(horizontalAlignment = Alignment.End) {
                                     Text(
-                                        text = "目前餘額",
+                                        text = if (card.isItemVoucher) "剩餘數量" else "目前餘額",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     Text(
-                                        text = VoucherTextParser.formatCurrency(card.remainingBalance),
+                                        text = card.formattedRemaining(),
                                         style = MaterialTheme.typography.headlineMedium.copy(
                                             fontWeight = FontWeight.Bold
                                         ),
@@ -532,6 +534,21 @@ fun CardDetailScreen(
 
                             Spacer(modifier = Modifier.height(10.dp))
 
+                            if (card.cardStatus == CardStatus.ACTIVE && card.remainingBalance > 0L) {
+                                Button(
+                                    onClick = { onStartMultiCheckout(card) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(50.dp)
+                                        .testTag("detail_start_multi_checkout_button")
+                                ) {
+                                    Icon(Icons.Rounded.Style, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("開啟連續刷多張模式（結帳快切）", fontWeight = FontWeight.SemiBold)
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                            }
+
                             // Prominent Share with Anti-Dispute Log Button
                             FilledTonalButton(
                                 onClick = { showShareSheet = true },
@@ -619,24 +636,33 @@ fun CardDetailScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = "快速扣抵 ＆ 餘額管理",
+                            text = if (card.isItemVoucher) "快速兌換 ＆ 數量管理" else "快速扣抵 ＆ 餘額管理",
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
 
                         if (card.remainingBalance > 0L) {
+                            val quickPresets = if (card.isItemVoucher) {
+                                listOf(1L, 2L, 3L).filter { card.remainingBalance >= it }
+                            } else {
+                                listOf(35L, 50L, 100L).filter { card.remainingBalance >= it }
+                            }
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(listOf(35L, 50L, 100L).filter { card.remainingBalance >= it }) { preset ->
+                                items(quickPresets) { preset ->
                                     SuggestionChip(
                                         onClick = {
                                             onRecordTransaction(
                                                 card,
                                                 TransactionType.SPEND,
                                                 preset,
-                                                "快速扣抵"
+                                                if (card.isItemVoucher) "快速兌換" else "快速扣抵"
                                             )
                                         },
-                                        label = { Text("-$preset") },
+                                        label = {
+                                            Text(
+                                                if (card.isItemVoucher) "-$preset ${card.displayUnit}" else "-$preset"
+                                            )
+                                        },
                                         modifier = Modifier.testTag("quick_deduct_$preset")
                                     )
                                 }
@@ -647,10 +673,10 @@ fun CardDetailScreen(
                                                 card,
                                                 TransactionType.SPEND,
                                                 card.remainingBalance,
-                                                "全額結清"
+                                                if (card.isItemVoucher) "全部兌換完畢" else "全額結清"
                                             )
                                         },
-                                        label = { Text("全部扣抵") },
+                                        label = { Text(if (card.isItemVoucher) "全部兌換" else "全部扣抵") },
                                         modifier = Modifier.testTag("quick_deduct_all")
                                     )
                                 }
@@ -664,7 +690,7 @@ fun CardDetailScreen(
                             Button(
                                 onClick = {
                                     activeTxType = TransactionType.SPEND
-                                    txAmountInput = ""
+                                    txAmountInput = if (card.isItemVoucher) "1" else ""
                                     txNoteInput = ""
                                     showSpendDialog = true
                                 },
@@ -676,7 +702,7 @@ fun CardDetailScreen(
                             ) {
                                 Icon(Icons.Rounded.RemoveCircleOutline, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("記錄消費")
+                                Text(if (card.isItemVoucher) "記錄兌換" else "記錄消費")
                             }
                             OutlinedButton(
                                 onClick = {
@@ -693,7 +719,7 @@ fun CardDetailScreen(
                             ) {
                                 Icon(Icons.Rounded.AddCircleOutline, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("儲值 / 校正")
+                                Text(if (card.isItemVoucher) "增補 / 校正" else "儲值 / 校正")
                             }
                         }
                     }
@@ -789,8 +815,9 @@ fun CardDetailScreen(
                         items(shareLogsState.data, key = { it.id }) { log ->
                             ShareLogAuditCard(
                                 log = log,
+                                card = card,
                                 onCopyProof = {
-                                    val proof = buildAuditProofText(log)
+                                    val proof = buildAuditProofText(log, card)
                                     clipboard.setText(AnnotatedString(proof))
                                     onCopyFeedback("已複製完整存證摘要（${log.receiptCode}）")
                                 }
@@ -813,7 +840,11 @@ fun CardDetailScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(text = "票券資訊", style = MaterialTheme.typography.titleMedium)
-                        InfoLineRow("原始面額", VoucherTextParser.formatCurrency(card.initialBalance))
+                        InfoLineRow("票券類型", card.typeOption.shortLabel)
+                        InfoLineRow(
+                            if (card.isItemVoucher) "原始數量" else "原始面額",
+                            card.formattedInitial()
+                        )
                         InfoLineRow("使用期限", VoucherTextParser.formatDate(card.expiresAtMillis))
                         InfoLineRow("條碼 1 格式", card.formatOption.label)
                         if (card.hasSecondaryBarcode) {
@@ -879,7 +910,11 @@ fun CardDetailScreen(
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                             ) {
                                 Text(
-                                    text = "尚無消費扣抵紀錄，結帳後點擊「記錄消費」即可即時追蹤餘額。",
+                                    text = if (card.isItemVoucher) {
+                                        "尚無兌換紀錄，門市兌換後點擊「記錄兌換」即可即時追蹤剩餘數量。"
+                                    } else {
+                                        "尚無消費扣抵紀錄，結帳後點擊「記錄消費」即可即時追蹤餘額。"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(16.dp)
@@ -888,7 +923,7 @@ fun CardDetailScreen(
                         }
                     } else {
                         items(transactionsState.data, key = { it.id }) { tx ->
-                            TransactionItemCard(tx)
+                            TransactionItemCard(tx = tx, card = card)
                         }
                     }
                 }
@@ -992,9 +1027,9 @@ fun CardDetailScreen(
             title = {
                 Text(
                     when (activeTxType) {
-                        TransactionType.SPEND -> "記錄消費扣抵"
-                        TransactionType.TOP_UP -> "儲值或校正餘額"
-                        TransactionType.ADJUST -> "直接校正剩餘餘額"
+                        TransactionType.SPEND -> if (card.isItemVoucher) "記錄物品兌換" else "記錄消費扣抵"
+                        TransactionType.TOP_UP -> if (card.isItemVoucher) "增補或校正數量" else "儲值或校正餘額"
+                        TransactionType.ADJUST -> if (card.isItemVoucher) "直接校正剩餘數量" else "直接校正剩餘餘額"
                     }
                 )
             },
@@ -1004,11 +1039,27 @@ fun CardDetailScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             SuggestionChip(
                                 onClick = { activeTxType = TransactionType.TOP_UP },
-                                label = { Text(if (activeTxType == TransactionType.TOP_UP) "✓ 加值" else "加值") }
+                                label = {
+                                    Text(
+                                        if (activeTxType == TransactionType.TOP_UP) {
+                                            if (card.isItemVoucher) "✓ 增補" else "✓ 加值"
+                                        } else {
+                                            if (card.isItemVoucher) "增補" else "加值"
+                                        }
+                                    )
+                                }
                             )
                             SuggestionChip(
                                 onClick = { activeTxType = TransactionType.ADJUST },
-                                label = { Text(if (activeTxType == TransactionType.ADJUST) "✓ 直接設定餘額" else "直接設定餘額") }
+                                label = {
+                                    Text(
+                                        if (activeTxType == TransactionType.ADJUST) {
+                                            if (card.isItemVoucher) "✓ 直接設定數量" else "✓ 直接設定餘額"
+                                        } else {
+                                            if (card.isItemVoucher) "直接設定數量" else "直接設定餘額"
+                                        }
+                                    )
+                                }
                             )
                         }
                     }
@@ -1018,12 +1069,13 @@ fun CardDetailScreen(
                         label = {
                             Text(
                                 when (activeTxType) {
-                                    TransactionType.SPEND -> "消費金額 (NT$)"
-                                    TransactionType.TOP_UP -> "加值金額 (NT$)"
-                                    TransactionType.ADJUST -> "校正後餘額 (NT$)"
+                                    TransactionType.SPEND -> if (card.isItemVoucher) "兌換數量 (${card.displayUnit})" else "消費金額 (NT$)"
+                                    TransactionType.TOP_UP -> if (card.isItemVoucher) "增補數量 (${card.displayUnit})" else "加值金額 (NT$)"
+                                    TransactionType.ADJUST -> if (card.isItemVoucher) "校正後數量 (${card.displayUnit})" else "校正後餘額 (NT$)"
                                 }
                             )
                         },
+                        suffix = if (card.isItemVoucher) { { Text(card.displayUnit) } } else null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier
@@ -1033,8 +1085,8 @@ fun CardDetailScreen(
                     OutlinedTextField(
                         value = txNoteInput,
                         onValueChange = { txNoteInput = it.take(100) },
-                        label = { Text("消費項目或備註（選填）") },
-                        placeholder = { Text("例如：大杯美式、門市早餐") },
+                        label = { Text(if (card.isItemVoucher) "兌換門市或備註（選填）" else "消費項目或備註（選填）") },
+                        placeholder = { Text(if (card.isItemVoucher) "例如：信義門市兌換" else "例如：大杯美式、門市早餐") },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1144,7 +1196,7 @@ private fun ShareVoucherSheetContent(
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
-                    text = "防糾紛保護：送出前會先寫入雲端不可竄改紀錄（含伺服器時間戳記、當下餘額 ${VoucherTextParser.formatCurrency(card.remainingBalance)}、對象與唯一存證編號），日後無法被修改。",
+                    text = "防糾紛保護：送出前會先寫入雲端不可竄改紀錄（含伺服器時間戳記、當下${if (card.isItemVoucher) "剩餘數量" else "餘額"} ${card.formattedRemaining()}、對象與唯一存證編號），日後無法被修改。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -1348,6 +1400,7 @@ private fun ShareVoucherSheetContent(
 @Composable
 private fun ShareLogAuditCard(
     log: ShareLog,
+    card: GiftCard,
     onCopyProof: () -> Unit
 ) {
     val timeMillis = log.createdAt?.toDate()?.time ?: System.currentTimeMillis()
@@ -1408,7 +1461,7 @@ private fun ShareLogAuditCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "分享當下餘額：${VoucherTextParser.formatCurrency(log.balanceAtShare)}",
+                    text = "分享當下${if (card.isItemVoucher) "數量" else "餘額"}：${card.formattedAmount(log.balanceAtShare)}",
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface
@@ -1468,7 +1521,7 @@ private fun buildOutgoingShareMessage(
     appendLine("【拾券 · 台灣商品卡分享】")
     appendLine("品牌：${card.brandName}")
     appendLine("品項：${card.title}")
-    appendLine("分享當下餘額：${VoucherTextParser.formatCurrency(log.balanceAtShare)}")
+    appendLine("分享當下${if (card.isItemVoucher) "數量" else "餘額"}：${card.formattedAmount(log.balanceAtShare)}")
     appendLine("有效期限：${VoucherTextParser.formatDate(card.expiresAtMillis)}")
     if (log.shareScope != ShareScope.LINK_ONLY) {
         appendLine(if (card.hasSecondaryBarcode) "條碼 1：${card.cardNumber}" else "卡號 / 序號：${card.cardNumber}")
@@ -1489,7 +1542,7 @@ private fun buildOutgoingShareMessage(
     append("存證編號：${log.receiptCode}")
 }
 
-private fun buildAuditProofText(log: ShareLog): String {
+private fun buildAuditProofText(log: ShareLog, card: GiftCard): String {
     val timeMillis = log.createdAt?.toDate()?.time ?: System.currentTimeMillis()
     return buildString {
         appendLine("【拾券 · 分享防糾紛存證摘要】")
@@ -1499,7 +1552,7 @@ private fun buildAuditProofText(log: ShareLog): String {
         appendLine("卡號末碼：${log.cardNumberMasked}")
         appendLine("接收對象：${log.recipientName}${if (log.recipientContact.isNotBlank()) " (${log.recipientContact})" else ""}")
         appendLine("管道與方式：${log.shareChannel.label} / ${log.shareScope.label}")
-        appendLine("分享當下餘額：${VoucherTextParser.formatCurrency(log.balanceAtShare)}")
+        appendLine("分享當下${if (card.isItemVoucher) "數量" else "餘額"}：${card.formattedAmount(log.balanceAtShare)}")
         appendLine("密碼提供：${if (log.includedPin) "有提供 PIN" else "未提供 PIN"}")
         if (log.note.isNotBlank()) {
             append("備註：${log.note}")
@@ -1528,7 +1581,7 @@ private fun InfoLineRow(label: String, value: String) {
 }
 
 @Composable
-private fun TransactionItemCard(tx: CardTransaction) {
+private fun TransactionItemCard(tx: CardTransaction, card: GiftCard) {
     val isSpend = tx.transactionType == TransactionType.SPEND
     val amountPrefix = when (tx.transactionType) {
         TransactionType.SPEND -> "-"
@@ -1576,13 +1629,13 @@ private fun TransactionItemCard(tx: CardTransaction) {
 
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = "${amountPrefix}NT$ ${tx.amount}",
+                    text = "${amountPrefix}${card.formattedAmount(tx.amount)}",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = amountColor
                 )
                 Text(
-                    text = "餘額 NT$ ${tx.balanceAfter}",
+                    text = "${if (card.isItemVoucher) "剩餘" else "餘額"} ${card.formattedAmount(tx.balanceAfter)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

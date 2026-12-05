@@ -77,6 +77,7 @@ import com.example.data.model.GiftCard
 import com.example.data.model.ParsedVoucherDraft
 import com.example.data.model.SourcePlatformOption
 import com.example.data.model.TaiwanBrandCatalog
+import com.example.data.model.VoucherType
 import com.example.ui.theme.MonoFontFamily
 import com.example.util.BarcodeHelper
 import com.example.util.VoucherTextParser
@@ -115,6 +116,8 @@ fun AddEditCardScreen(
         barcodeFormat: BarcodeFormatOption,
         secondaryBarcode: String,
         secondaryBarcodeFormat: BarcodeFormatOption,
+        voucherType: VoucherType,
+        unitLabel: String,
         initialBalance: Long,
         remainingBalance: Long,
         sourcePlatform: SourcePlatformOption,
@@ -170,6 +173,16 @@ fun AddEditCardScreen(
     }
     var pinCode by remember(existingCard?.id, draft) {
         mutableStateOf(existingCard?.pinCode ?: draft?.pinCode ?: "")
+    }
+    var voucherType by remember(existingCard?.id, draft) {
+        mutableStateOf(existingCard?.typeOption ?: draft?.voucherType ?: VoucherType.BALANCE)
+    }
+    var unitLabel by remember(existingCard?.id, draft) {
+        mutableStateOf(
+            existingCard?.unitLabel?.takeIf { it.isNotBlank() }
+                ?: draft?.unitLabel?.takeIf { it.isNotBlank() }
+                ?: "份"
+        )
     }
     var initialBalanceText by remember(existingCard?.id, draft) {
         val init = existingCard?.initialBalance ?: draft?.amount ?: 0L
@@ -624,21 +637,71 @@ fun AddEditCardScreen(
                     .testTag("card_pin_input")
             )
 
-            // 5. Balance & Quick Denominations
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // 5. Voucher Type (儲值金額卡 vs 物品兌換券) & Balance / Quantity
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "面額與餘額 (NT$)",
+                    text = "票券類型與額度",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    VoucherType.entries.forEach { option ->
+                        FilterChip(
+                            selected = voucherType == option,
+                            onClick = {
+                                voucherType = option
+                                if (option == VoucherType.ITEM_COUNT && initialBalanceText.isBlank()) {
+                                    initialBalanceText = "1"
+                                    remainingBalanceText = "1"
+                                }
+                            },
+                            label = { Text(option.label) },
+                            modifier = Modifier.testTag("voucher_type_${option.code.lowercase()}")
+                        )
+                    }
+                }
+
+                if (voucherType == VoucherType.ITEM_COUNT) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "兌換單位（如：茶葉蛋用「顆」、咖啡用「杯」）",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(listOf("顆", "杯", "份", "支", "瓶", "張")) { unit ->
+                                FilterChip(
+                                    selected = unitLabel == unit,
+                                    onClick = { unitLabel = unit },
+                                    label = { Text(unit) },
+                                    modifier = Modifier.testTag("unit_chip_$unit")
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = unitLabel,
+                            onValueChange = { unitLabel = it.take(12) },
+                            label = { Text("自訂單位") },
+                            placeholder = { Text("顆 / 杯 / 份 / 盒") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("custom_unit_input")
+                        )
+                    }
+                }
+
+                val isItemMode = voucherType == VoucherType.ITEM_COUNT
+                val displayUnit = unitLabel.ifBlank { "份" }
+                val presets = if (isItemMode) listOf(1L, 2L, 3L, 5L, 10L) else listOf(50L, 100L, 200L, 500L, 1000L)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(listOf(100L, 200L, 500L, 1000L, 2000L)) { preset ->
+                    items(presets) { preset ->
                         SuggestionChip(
                             onClick = {
                                 initialBalanceText = preset.toString()
                                 remainingBalanceText = preset.toString()
                             },
-                            label = { Text("$$preset") },
+                            label = { Text(if (isItemMode) "$preset $displayUnit" else "$$preset") },
                             modifier = Modifier.testTag("preset_amount_$preset")
                         )
                     }
@@ -658,8 +721,9 @@ fun AddEditCardScreen(
                                 remainingBalanceText = clean
                             }
                         },
-                        label = { Text("原始面額") },
-                        prefix = { Text("NT$ ") },
+                        label = { Text(if (isItemMode) "原始數量" else "原始面額") },
+                        prefix = if (!isItemMode) { { Text("NT$ ") } } else null,
+                        suffix = if (isItemMode) { { Text(displayUnit) } } else null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier
@@ -670,8 +734,9 @@ fun AddEditCardScreen(
                     OutlinedTextField(
                         value = remainingBalanceText,
                         onValueChange = { remainingBalanceText = it.filter(Char::isDigit).take(7) },
-                        label = { Text("目前餘額") },
-                        prefix = { Text("NT$ ") },
+                        label = { Text(if (isItemMode) "剩餘數量" else "目前餘額") },
+                        prefix = if (!isItemMode) { { Text("NT$ ") } } else null,
+                        suffix = if (isItemMode) { { Text(displayUnit) } } else null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier
@@ -787,7 +852,8 @@ fun AddEditCardScreen(
                         return@Button
                     }
                     validationError = null
-                    val initBal = initialBalanceText.toLongOrNull() ?: 0L
+                    val defaultInit = if (voucherType == VoucherType.ITEM_COUNT) 1L else 0L
+                    val initBal = initialBalanceText.toLongOrNull() ?: defaultInit
                     val remBal = remainingBalanceText.toLongOrNull() ?: initBal
                     onSave(
                         selectedBrandId,
@@ -798,6 +864,8 @@ fun AddEditCardScreen(
                         barcodeFormat,
                         secondaryBarcode.trim(),
                         secondaryBarcodeFormat,
+                        voucherType,
+                        unitLabel.trim().ifBlank { "份" },
                         initBal,
                         remBal,
                         sourcePlatform,

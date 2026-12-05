@@ -11,14 +11,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -30,8 +28,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.QrCode2
@@ -39,6 +40,8 @@ import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sms
+import androidx.compose.material.icons.rounded.Style
+import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -59,15 +62,22 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -87,6 +97,11 @@ import com.example.util.VoucherTextParser
 import com.example.viewmodel.WalletStatusFilter
 import com.example.viewmodel.WalletSummary
 
+private enum class WalletCardLayout(val label: String) {
+    SHOWCASE("大卡檢視"),
+    WALL("卡片牆")
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WalletScreen(
@@ -97,6 +112,7 @@ fun WalletScreen(
     selectedBrandId: String?,
     statusFilter: WalletStatusFilter,
     isProcessingImage: Boolean,
+    imageProcessingLabel: String?,
     showImportSheet: Boolean,
     onDismissImportSheet: () -> Unit,
     onOpenImportSheet: () -> Unit,
@@ -105,6 +121,7 @@ fun WalletScreen(
     onStatusFilterSelected: (WalletStatusFilter) -> Unit,
     onCardClick: (GiftCard) -> Unit,
     onTogglePin: (GiftCard) -> Unit,
+    onStartMultiCheckout: (List<String>) -> Unit,
     onLaunchCameraScan: () -> Unit,
     onLaunchScreenshotImport: () -> Unit,
     onLaunchSmsImport: () -> Unit,
@@ -113,24 +130,47 @@ fun WalletScreen(
 ) {
     val allCards = (cardsState as? UiState.Success)?.data ?: emptyList()
     val ownedBrandIds = remember(allCards) { allCards.map { it.brandId }.distinct() }
+    val activeFilteredIds = remember(filteredCards) {
+        filteredCards
+            .filter { it.cardStatus == CardStatus.ACTIVE && it.remainingBalance > 0L }
+            .map { it.id }
+    }
 
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val isWide = maxWidth >= 640.dp
+    var cardLayout by rememberSaveable { mutableStateOf(WalletCardLayout.SHOWCASE) }
+    var multiSelectMode by rememberSaveable { mutableStateOf(false) }
+    val selectedCheckoutIds = remember { mutableStateListOf<String>() }
 
-        if (isWide) {
+    fun toggleCardForCheckout(card: GiftCard) {
+        if (selectedCheckoutIds.contains(card.id)) {
+            selectedCheckoutIds.remove(card.id)
+        } else {
+            selectedCheckoutIds.add(card.id)
+        }
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val isWide = maxWidth >= 640.dp
+            val columnCount = when {
+                isWide && cardLayout == WalletCardLayout.WALL -> 3
+                isWide -> 2
+                cardLayout == WalletCardLayout.WALL -> 2
+                else -> 1
+            }
+
             LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
+                columns = GridCells.Fixed(columnCount),
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
-                    start = 20.dp,
-                    end = 20.dp,
+                    start = if (isWide) 20.dp else 16.dp,
+                    end = if (isWide) 20.dp else 16.dp,
                     top = 8.dp,
-                    bottom = 104.dp
+                    bottom = if (multiSelectMode) 140.dp else 104.dp
                 ),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                item(span = { GridItemSpan(2) }) {
+                item(span = { GridItemSpan(columnCount) }) {
                     WalletHeaderSection(
                         summary = summary,
                         searchQuery = searchQuery,
@@ -138,6 +178,25 @@ fun WalletScreen(
                         statusFilter = statusFilter,
                         ownedBrandIds = ownedBrandIds,
                         isProcessingImage = isProcessingImage,
+                        imageProcessingLabel = imageProcessingLabel,
+                        activeFilteredCount = activeFilteredIds.size,
+                        cardLayout = cardLayout,
+                        multiSelectMode = multiSelectMode,
+                        selectedCheckoutCount = selectedCheckoutIds.size,
+                        onToggleLayout = {
+                            cardLayout = if (cardLayout == WalletCardLayout.SHOWCASE) {
+                                WalletCardLayout.WALL
+                            } else {
+                                WalletCardLayout.SHOWCASE
+                            }
+                        },
+                        onToggleMultiSelect = {
+                            multiSelectMode = !multiSelectMode
+                            if (!multiSelectMode) selectedCheckoutIds.clear()
+                        },
+                        onQuickLaunchAllCheckout = {
+                            onStartMultiCheckout(activeFilteredIds)
+                        },
                         onSearchQueryChanged = onSearchQueryChanged,
                         onBrandSelected = onBrandSelected,
                         onStatusFilterSelected = onStatusFilterSelected,
@@ -149,14 +208,14 @@ fun WalletScreen(
 
                 when (cardsState) {
                     is UiState.Loading -> {
-                        item(span = { GridItemSpan(2) }) { LoadingWalletBlock() }
+                        item(span = { GridItemSpan(columnCount) }) { LoadingWalletBlock() }
                     }
                     is UiState.Error -> {
-                        item(span = { GridItemSpan(2) }) { ErrorWalletBlock(cardsState.message) }
+                        item(span = { GridItemSpan(columnCount) }) { ErrorWalletBlock(cardsState.message) }
                     }
                     is UiState.Success -> {
                         if (filteredCards.isEmpty()) {
-                            item(span = { GridItemSpan(2) }) {
+                            item(span = { GridItemSpan(columnCount) }) {
                                 EmptyWalletBlock(
                                     hasAnyCards = allCards.isNotEmpty(),
                                     onClearFilters = {
@@ -170,74 +229,97 @@ fun WalletScreen(
                             }
                         } else {
                             items(filteredCards, key = { it.id }) { card ->
-                                VoucherWalletCard(
-                                    card = card,
-                                    onClick = { onCardClick(card) },
-                                    onTogglePin = { onTogglePin(card) }
-                                )
+                                val orderNumber = selectedCheckoutIds.indexOf(card.id)
+                                    .takeIf { it >= 0 }
+                                    ?.plus(1)
+                                if (cardLayout == WalletCardLayout.WALL) {
+                                    CompactPhysicalGiftCard(
+                                        card = card,
+                                        multiSelectMode = multiSelectMode,
+                                        selectionOrder = orderNumber,
+                                        onClick = {
+                                            if (multiSelectMode) {
+                                                toggleCardForCheckout(card)
+                                            } else {
+                                                onCardClick(card)
+                                            }
+                                        }
+                                    )
+                                } else {
+                                    PhysicalGiftCardTile(
+                                        card = card,
+                                        multiSelectMode = multiSelectMode,
+                                        selectionOrder = orderNumber,
+                                        onClick = {
+                                            if (multiSelectMode) {
+                                                toggleCardForCheckout(card)
+                                            } else {
+                                                onCardClick(card)
+                                            }
+                                        },
+                                        onTogglePin = { onTogglePin(card) }
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = 8.dp,
-                    bottom = 104.dp
-                ),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                item {
-                    WalletHeaderSection(
-                        summary = summary,
-                        searchQuery = searchQuery,
-                        selectedBrandId = selectedBrandId,
-                        statusFilter = statusFilter,
-                        ownedBrandIds = ownedBrandIds,
-                        isProcessingImage = isProcessingImage,
-                        onSearchQueryChanged = onSearchQueryChanged,
-                        onBrandSelected = onBrandSelected,
-                        onStatusFilterSelected = onStatusFilterSelected,
-                        onLaunchCameraScan = onLaunchCameraScan,
-                        onLaunchScreenshotImport = onLaunchScreenshotImport,
-                        onLaunchSmsImport = onLaunchSmsImport
-                    )
-                }
+        }
 
-                when (cardsState) {
-                    is UiState.Loading -> {
-                        item { LoadingWalletBlock() }
+        // Sticky multi-card checkout launch bar when selecting specific cards
+        AnimatedVisibility(
+            visible = multiSelectMode,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.secondary,
+                shadowElevation = 8.dp
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (selectedCheckoutIds.isEmpty()) {
+                                "請點選要連續刷的卡片"
+                            } else {
+                                "已依序選擇 ${selectedCheckoutIds.size} 張票券"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSecondary,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "結帳頁會依序顯示條碼與「✓ 已刷過」狀態",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.78f)
+                        )
                     }
-                    is UiState.Error -> {
-                        item { ErrorWalletBlock(cardsState.message) }
-                    }
-                    is UiState.Success -> {
-                        if (filteredCards.isEmpty()) {
-                            item {
-                                EmptyWalletBlock(
-                                    hasAnyCards = allCards.isNotEmpty(),
-                                    onClearFilters = {
-                                        onSearchQueryChanged("")
-                                        onBrandSelected(null)
-                                        onStatusFilterSelected(WalletStatusFilter.ALL)
-                                    },
-                                    onOpenImportSheet = onOpenImportSheet,
-                                    onLaunchSmsImport = onLaunchSmsImport
-                                )
-                            }
-                        } else {
-                            items(filteredCards, key = { it.id }) { card ->
-                                VoucherWalletCard(
-                                    card = card,
-                                    onClick = { onCardClick(card) },
-                                    onTogglePin = { onTogglePin(card) }
-                                )
-                            }
-                        }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        onClick = {
+                            val queue = selectedCheckoutIds.toList()
+                            multiSelectMode = false
+                            selectedCheckoutIds.clear()
+                            onStartMultiCheckout(queue)
+                        },
+                        enabled = selectedCheckoutIds.isNotEmpty(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier.testTag("launch_selected_checkout_button")
+                    ) {
+                        Text("開始連刷", fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -282,6 +364,14 @@ private fun WalletHeaderSection(
     statusFilter: WalletStatusFilter,
     ownedBrandIds: List<String>,
     isProcessingImage: Boolean,
+    imageProcessingLabel: String?,
+    activeFilteredCount: Int,
+    cardLayout: WalletCardLayout,
+    multiSelectMode: Boolean,
+    selectedCheckoutCount: Int,
+    onToggleLayout: () -> Unit,
+    onToggleMultiSelect: () -> Unit,
+    onQuickLaunchAllCheckout: () -> Unit,
     onSearchQueryChanged: (String) -> Unit,
     onBrandSelected: (String?) -> Unit,
     onStatusFilterSelected: (WalletStatusFilter) -> Unit,
@@ -289,8 +379,8 @@ private fun WalletHeaderSection(
     onLaunchScreenshotImport: () -> Unit,
     onLaunchSmsImport: () -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        // Sleek Matte Obsidian Balance Card
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Matte Obsidian Hero Wallet Card
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(24.dp),
@@ -313,9 +403,9 @@ private fun WalletHeaderSection(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.Top
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "可用票券總餘額",
+                                text = "可用儲值卡總餘額",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = Color(0xFF94A3B8)
                             )
@@ -323,12 +413,28 @@ private fun WalletHeaderSection(
                             Text(
                                 text = VoucherTextParser.formatCurrency(summary.totalActiveBalance),
                                 style = MaterialTheme.typography.displaySmall.copy(
-                                    fontSize = 32.sp,
+                                    fontSize = 31.sp,
                                     fontWeight = FontWeight.Bold
                                 ),
                                 color = Color.White,
                                 modifier = Modifier.testTag("total_balance_text")
                             )
+                            if (summary.activeItemVoucherCardCount > 0) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = Color(0xFF38BDF8).copy(alpha = 0.16f),
+                                    border = BorderStroke(1.dp, Color(0xFF7DD3FC).copy(alpha = 0.3f))
+                                ) {
+                                    Text(
+                                        text = "另有物品兌換券 ${summary.activeItemVoucherCardCount} 張（剩餘 ${summary.activeItemVoucherUnits} 份）",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFFBAE6FD),
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
                         }
 
                         Surface(
@@ -355,7 +461,7 @@ private fun WalletHeaderSection(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(18.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -371,7 +477,7 @@ private fun WalletHeaderSection(
                         )
                         HeroQuickActionChip(
                             icon = Icons.Rounded.PhotoLibrary,
-                            label = "截圖辨識",
+                            label = "多選截圖",
                             onClick = onLaunchScreenshotImport,
                             modifier = Modifier
                                 .weight(1f)
@@ -385,6 +491,38 @@ private fun WalletHeaderSection(
                                 .weight(1f)
                                 .testTag("quick_sms_button")
                         )
+                    }
+
+                    if (activeFilteredCount > 0) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(onClick = onQuickLaunchAllCheckout)
+                                .testTag("hero_multi_checkout_button"),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Style,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "連續刷多張模式（目前篩選 $activeFilteredCount 張快切）",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -407,7 +545,7 @@ private fun WalletHeaderSection(
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     Text(
-                        text = "正在辨識截圖中的條碼與票券資訊...",
+                        text = imageProcessingLabel ?: "正在辨識截圖中的條碼與票券資訊...",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
@@ -415,7 +553,7 @@ private fun WalletHeaderSection(
             }
         }
 
-        // Crisp Rose Expiring Alert Banner
+        // Expiring Alert Banner
         AnimatedVisibility(visible = summary.expiringSoonCount > 0 || summary.expiredCount > 0) {
             val alertText = buildString {
                 if (summary.expiredCount > 0) {
@@ -470,7 +608,7 @@ private fun WalletHeaderSection(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("wallet_search_input"),
-            placeholder = { Text("搜尋品牌、商品卡名稱或序號") },
+            placeholder = { Text("搜尋品牌、品項名稱（如茶葉蛋）或序號") },
             leadingIcon = {
                 Icon(
                     imageVector = Icons.Rounded.Search,
@@ -572,6 +710,56 @@ private fun WalletHeaderSection(
                 )
             }
         }
+
+        // Card Wall / Showcase Layout Toggle + Multi-Select Checkout Picker Row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (multiSelectMode) {
+                    "已勾選 $selectedCheckoutCount 張（點卡片排序）"
+                } else {
+                    "我的卡片夾"
+                },
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = FontWeight.SemiBold
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(
+                    selected = multiSelectMode,
+                    onClick = onToggleMultiSelect,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (multiSelectMode) Icons.Rounded.Close else Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = { Text(if (multiSelectMode) "取消選刷" else "挑卡連刷") },
+                    modifier = Modifier.testTag("toggle_multi_select_checkout_chip"),
+                    shape = RoundedCornerShape(10.dp)
+                )
+                FilterChip(
+                    selected = cardLayout == WalletCardLayout.WALL,
+                    onClick = onToggleLayout,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (cardLayout == WalletCardLayout.WALL) Icons.Rounded.ViewAgenda else Icons.Rounded.GridView,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = {
+                        Text(if (cardLayout == WalletCardLayout.WALL) "大卡" else "卡片牆")
+                    },
+                    modifier = Modifier.testTag("toggle_card_layout_chip"),
+                    shape = RoundedCornerShape(10.dp)
+                )
+            }
+        }
     }
 }
 
@@ -614,106 +802,112 @@ private fun HeroQuickActionChip(
     }
 }
 
+/**
+ * Tactile 1-column physical-card wallet tile with merchant-branded gradient face.
+ */
 @Composable
-private fun VoucherWalletCard(
+private fun PhysicalGiftCardTile(
     card: GiftCard,
+    multiSelectMode: Boolean,
+    selectionOrder: Int?,
     onClick: () -> Unit,
     onTogglePin: () -> Unit
 ) {
     val brand = card.brand
     val daysLeft = card.daysUntilExpiry()
-    val isDepleted = card.cardStatus != CardStatus.ACTIVE
+    val isDepleted = card.cardStatus != CardStatus.ACTIVE || card.remainingBalance <= 0L
     val progress = if (card.initialBalance > 0L) {
         (card.remainingBalance.toFloat() / card.initialBalance.toFloat()).coerceIn(0f, 1f)
     } else {
         1f
     }
 
+    val startColor = if (isDepleted) {
+        Color(0xFF475569)
+    } else {
+        lerp(brand.primaryColor, Color(0xFF0F172A), 0.18f)
+    }
+    val endColor = if (isDepleted) {
+        Color(0xFF334155)
+    } else {
+        lerp(brand.secondaryColor, Color(0xFF0F172A), 0.32f)
+    }
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(22.dp))
             .clickable(onClick = onClick)
             .testTag("gift_card_item_${card.id}"),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isDepleted) {
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
-            } else {
-                MaterialTheme.colorScheme.surface
-            }
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (isDepleted) 0.dp else 1.dp),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (card.pinned) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-            else MaterialTheme.colorScheme.outline
-        )
+        shape = RoundedCornerShape(22.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isDepleted) 1.dp else 5.dp),
+        border = when {
+            selectionOrder != null -> BorderStroke(3.dp, MaterialTheme.colorScheme.primary)
+            card.pinned -> BorderStroke(1.5.dp, Color.White.copy(alpha = 0.55f))
+            else -> BorderStroke(1.dp, Color.White.copy(alpha = 0.15f))
+        }
     ) {
-        Column {
-            // Subtle refined 4dp merchant signature top bar
-            Row(
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Brush.linearGradient(listOf(startColor, endColor)))
+        ) {
+            // Subtle decorative card watermark circle
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-            ) {
-                Box(Modifier.weight(0.65f).fillMaxHeight().background(brand.primaryColor))
-                Box(Modifier.weight(0.35f).fillMaxHeight().background(brand.secondaryColor))
-            }
+                    .size(140.dp)
+                    .align(Alignment.TopEnd)
+                    .padding(top = 8.dp, end = 8.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.06f))
+            )
 
-            Column(modifier = Modifier.padding(16.dp)) {
+            Column(modifier = Modifier.padding(18.dp)) {
+                // Top row: Brand pill + tags + pin / selection badge
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = brand.primaryColor.copy(alpha = 0.12f)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(brand.primaryColor)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = brand.shortBadge,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = brand.primaryColor,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.width(8.dp))
-
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant
+                        color = Color.White.copy(alpha = 0.18f)
                     ) {
                         Text(
-                            text = card.platformOption.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            text = brand.shortBadge,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
 
-                    if (card.hasSecondaryBarcode) {
-                        Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+
+                    if (card.isItemVoucher) {
                         Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFFFEF08A).copy(alpha = 0.92f)
+                        ) {
+                            Text(
+                                text = "兌換券",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF713F12),
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+
+                    if (card.hasSecondaryBarcode) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color.White.copy(alpha = 0.16f)
                         ) {
                             Text(
                                 text = "雙條碼",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
+                                color = Color.White,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                             )
@@ -722,24 +916,50 @@ private fun VoucherWalletCard(
 
                     Spacer(modifier = Modifier.weight(1f))
 
-                    IconButton(
-                        onClick = onTogglePin,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("pin_card_${card.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PushPin,
-                            contentDescription = if (card.pinned) "取消釘選" else "釘選票券",
-                            tint = if (card.pinned) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
-                            modifier = Modifier.size(19.dp)
-                        )
+                    if (multiSelectMode) {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (selectionOrder != null) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.22f),
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (selectionOrder != null) {
+                                    Text(
+                                        text = "$selectionOrder",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "選取卡片",
+                                        tint = Color.White.copy(alpha = 0.65f),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        IconButton(
+                            onClick = onTogglePin,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("pin_card_${card.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PushPin,
+                                contentDescription = if (card.pinned) "取消釘選" else "釘選票券",
+                                tint = if (card.pinned) Color(0xFFFDE047) else Color.White.copy(alpha = 0.55f),
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
+                // Middle row: Title & Card Number on left, Big Balance / Item Count on right
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -749,15 +969,19 @@ private fun VoucherWalletCard(
                         Text(
                             text = card.title,
                             style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = card.maskedCardNumber(),
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFontFamily),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = MonoFontFamily,
+                                letterSpacing = 1.sp
+                            ),
+                            color = Color.White.copy(alpha = 0.78f),
                             maxLines = 1
                         )
                     }
@@ -766,68 +990,81 @@ private fun VoucherWalletCard(
 
                     Column(horizontalAlignment = Alignment.End) {
                         Text(
-                            text = if (isDepleted) card.cardStatus.label else "剩餘餘額",
+                            text = when {
+                                isDepleted -> card.cardStatus.label
+                                card.isItemVoucher -> "剩餘數量"
+                                else -> "可用餘額"
+                            },
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = Color.White.copy(alpha = 0.78f)
                         )
                         Text(
-                            text = VoucherTextParser.formatCurrency(card.remainingBalance),
-                            style = MaterialTheme.typography.titleLarge.copy(
-                                fontWeight = FontWeight.Bold
+                            text = card.formattedRemaining(),
+                            style = MaterialTheme.typography.headlineSmall.copy(
+                                fontWeight = FontWeight.ExtraBold
                             ),
-                            color = if (isDepleted) MaterialTheme.colorScheme.onSurfaceVariant
-                            else MaterialTheme.colorScheme.onSurface
+                            color = Color.White
                         )
                     }
                 }
 
                 if (card.initialBalance > 0L) {
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
                     LinearProgressIndicator(
                         progress = { progress },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(4.dp)
                             .clip(RoundedCornerShape(50)),
-                        color = if (isDepleted) MaterialTheme.colorScheme.outline else brand.primaryColor,
-                        trackColor = MaterialTheme.colorScheme.surfaceVariant
+                        color = Color.White,
+                        trackColor = Color.White.copy(alpha = 0.24f)
                     )
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
 
+                // Bottom row: Expiry & Quick barcode affordance
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val (expiryText, expiryColor) = when {
-                        daysLeft == null -> "無使用期限" to MaterialTheme.colorScheme.onSurfaceVariant
-                        daysLeft < 0L -> "已過期 ${-daysLeft} 天" to MaterialTheme.colorScheme.error
-                        daysLeft == 0L -> "今天到期" to MaterialTheme.colorScheme.error
-                        daysLeft <= 30L -> "剩 $daysLeft 天到期" to MaterialTheme.colorScheme.error
-                        else -> "效期 ${VoucherTextParser.formatDate(card.expiresAtMillis)}" to MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Rounded.Schedule,
-                            contentDescription = null,
-                            tint = expiryColor,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = expiryText,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = expiryColor,
-                            fontWeight = if (daysLeft != null && daysLeft <= 30L) FontWeight.SemiBold else FontWeight.Normal
-                        )
+                    val isUrgent = daysLeft != null && daysLeft <= 30L
+                    val expiryText = when {
+                        daysLeft == null -> "無使用期限"
+                        daysLeft < 0L -> "已過期 ${-daysLeft} 天"
+                        daysLeft == 0L -> "今天到期"
+                        daysLeft <= 30L -> "剩 $daysLeft 天到期"
+                        else -> "效期 ${VoucherTextParser.formatDate(card.expiresAtMillis)}"
                     }
 
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer
+                        shape = RoundedCornerShape(50),
+                        color = if (isUrgent) Color(0xFFFEE2E2) else Color.Black.copy(alpha = 0.20f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Schedule,
+                                contentDescription = null,
+                                tint = if (isUrgent) Color(0xFFB91C1C) else Color.White.copy(alpha = 0.9f),
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = expiryText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isUrgent) Color(0xFFB91C1C) else Color.White.copy(alpha = 0.92f),
+                                fontWeight = if (isUrgent) FontWeight.Bold else FontWeight.Medium
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color.White
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -836,18 +1073,164 @@ private fun VoucherWalletCard(
                             Icon(
                                 imageVector = Icons.Rounded.QrCode2,
                                 contentDescription = "出示結帳條碼",
-                                tint = MaterialTheme.colorScheme.primary,
+                                tint = startColor,
                                 modifier = Modifier.size(15.dp)
                             )
                             Spacer(modifier = Modifier.width(5.dp))
                             Text(
-                                text = "出示條碼",
+                                text = if (multiSelectMode) {
+                                    if (selectionOrder != null) "第 $selectionOrder 張" else "點選加入"
+                                } else {
+                                    "出示條碼"
+                                },
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold
+                                color = startColor,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Compact 2-column Card Wall tile so users with 10+ cards can visually scan balances & items at a glance.
+ */
+@Composable
+private fun CompactPhysicalGiftCard(
+    card: GiftCard,
+    multiSelectMode: Boolean,
+    selectionOrder: Int?,
+    onClick: () -> Unit
+) {
+    val brand = card.brand
+    val isDepleted = card.cardStatus != CardStatus.ACTIVE || card.remainingBalance <= 0L
+    val startColor = if (isDepleted) Color(0xFF475569) else lerp(brand.primaryColor, Color(0xFF0F172A), 0.16f)
+    val endColor = if (isDepleted) Color(0xFF334155) else lerp(brand.secondaryColor, Color(0xFF0F172A), 0.34f)
+    val daysLeft = card.daysUntilExpiry()
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(152.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .testTag("gift_card_item_${card.id}"),
+        shape = RoundedCornerShape(18.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isDepleted) 1.dp else 4.dp),
+        border = if (selectionOrder != null) {
+            BorderStroke(3.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
+        }
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Brush.linearGradient(listOf(startColor, endColor)))
+                .padding(13.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = Color.White.copy(alpha = 0.2f)
+                    ) {
+                        Text(
+                            text = brand.shortBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            maxLines = 1
+                        )
+                    }
+                    if (multiSelectMode) {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (selectionOrder != null) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.25f),
+                            modifier = Modifier.size(22.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = selectionOrder?.toString() ?: "+",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    } else if (card.isItemVoucher) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = Color(0xFFFEF08A)
+                        ) {
+                            Text(
+                                text = "兌換券",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF713F12),
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                }
+
+                Column {
+                    Text(
+                        text = card.title,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color.White.copy(alpha = 0.92f),
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = card.formattedRemaining(),
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = when {
+                            isDepleted -> card.cardStatus.label
+                            daysLeft == null -> "無期限"
+                            daysLeft < 0L -> "已過期"
+                            daysLeft <= 30L -> "剩 $daysLeft 天"
+                            else -> VoucherTextParser.formatDate(card.expiresAtMillis)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (daysLeft != null && daysLeft <= 30L && !isDepleted) {
+                            Color(0xFFFECACA)
+                        } else {
+                            Color.White.copy(alpha = 0.78f)
+                        },
+                        maxLines = 1
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.QrCode2,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.size(16.dp)
+                    )
                 }
             }
         }
@@ -874,13 +1257,20 @@ private fun ImportHubSheetContent(
             color = MaterialTheme.colorScheme.onSurface
         )
         Text(
-            text = "選擇最適合的方式，將超商商品卡、即享券或購物平台禮券收入拾券。",
+            text = "支援超商商品卡、茶葉蛋/咖啡物品兌換券、即享券與多張截圖一次批量匯入。",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
         Spacer(modifier = Modifier.height(6.dp))
 
+        ImportMethodRow(
+            icon = Icons.Rounded.PhotoLibrary,
+            title = "從相簿多選截圖批量匯入（最多 20 張）",
+            subtitle = "免相簿權限，自動讀取單/雙條碼、金額與物品兌換數量",
+            testTag = "sheet_screenshot_import",
+            onClick = onScreenshotImport
+        )
         ImportMethodRow(
             icon = Icons.Rounded.QrCodeScanner,
             title = "相機掃描條碼 / QR Code",
@@ -889,23 +1279,16 @@ private fun ImportHubSheetContent(
             onClick = onCameraScan
         )
         ImportMethodRow(
-            icon = Icons.Rounded.PhotoLibrary,
-            title = "從相簿挑選截圖辨識",
-            subtitle = "免相簿權限，自動讀取截圖中的條碼、商家、面額與到期日",
-            testTag = "sheet_screenshot_import",
-            onClick = onScreenshotImport
-        )
-        ImportMethodRow(
             icon = Icons.Rounded.Sms,
             title = "貼上簡訊 / momo / 蝦皮文字",
-            subtitle = "自動擷取序號、驗證碼、面額、效期與即享券網址",
+            subtitle = "自動擷取序號、驗證碼、面額、物品數量、效期與網址",
             testTag = "sheet_sms_import",
             onClick = onSmsImport
         )
         ImportMethodRow(
             icon = Icons.Rounded.Edit,
-            title = "手動建立商品卡",
-            subtitle = "自訂台灣商家品牌、面額與條碼格式",
+            title = "手動建立商品卡或兌換券",
+            subtitle = "自訂台灣商家品牌、儲值面額或物品兌換數量（顆/杯/份）",
             testTag = "sheet_manual_add",
             onClick = onManualAdd
         )
@@ -1045,7 +1428,7 @@ private fun EmptyWalletBlock(
             }
             Spacer(modifier = Modifier.height(16.dp))
             Text(
-                text = if (hasAnyCards) "找不到符合條件的票券" else "尚未收納任何商品卡",
+                text = if (hasAnyCards) "找不到符合條件的票券" else "尚未收納任何票券",
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center
@@ -1055,7 +1438,7 @@ private fun EmptyWalletBlock(
                 text = if (hasAnyCards) {
                     "試著調整品牌或狀態篩選，查看其他卡片。"
                 } else {
-                    "掃描 7-ELEVEN、全家商品卡條碼，或直接匯入截圖與簡訊序號。"
+                    "一次多選多張截圖，或掃描 7-ELEVEN、全家商品卡與茶葉蛋兌換券。"
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1080,25 +1463,26 @@ private fun EmptyWalletBlock(
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
-                            .testTag("empty_add_card_button"),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary
-                        )
+                            .testTag("empty_add_card_button")
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("掃描 / 匯入")
+                        Text("匯入票券")
                     }
                     FilledTonalButton(
                         onClick = onLaunchSmsImport,
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
-                            .testTag("empty_sms_import_button")
+                            .testTag("empty_sms_import_button"),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.primary
+                        )
                     ) {
                         Icon(Icons.Rounded.Sms, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("貼上簡訊")
+                        Text("簡訊匯入")
                     }
                 }
             }

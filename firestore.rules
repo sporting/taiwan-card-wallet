@@ -50,6 +50,10 @@ service cloud.firestore {
       return scope in ['FULL_TRANSFER', 'CO_USE', 'LINK_ONLY'];
     }
 
+    function isValidVoucherType(vType) {
+      return vType in ['BALANCE', 'ITEM_COUNT'];
+    }
+
     function isValidGiftCard(data, userId) {
       return data.keys().hasAll([
                'userId', 'brandId', 'brandName', 'title', 'cardNumber', 'pinCode',
@@ -60,6 +64,7 @@ service cloud.firestore {
              data.keys().hasOnly([
                'userId', 'brandId', 'brandName', 'title', 'cardNumber', 'pinCode',
                'barcodeFormat', 'secondaryBarcode', 'secondaryBarcodeFormat',
+               'voucherType', 'unitLabel',
                'initialBalance', 'remainingBalance', 'sourcePlatform',
                'sourceUrl', 'expiresAtMillis', 'status', 'pinned', 'notes',
                'createdAt', 'updatedAt'
@@ -73,6 +78,8 @@ service cloud.firestore {
              data.barcodeFormat is string && isValidBarcodeFormat(data.barcodeFormat) &&
              (!('secondaryBarcode' in data) || (data.secondaryBarcode is string && data.secondaryBarcode.size() <= 120)) &&
              (!('secondaryBarcodeFormat' in data) || (data.secondaryBarcodeFormat is string && isValidBarcodeFormat(data.secondaryBarcodeFormat))) &&
+             (!('voucherType' in data) || (data.voucherType is string && isValidVoucherType(data.voucherType))) &&
+             (!('unitLabel' in data) || (data.unitLabel is string && data.unitLabel.size() >= 1 && data.unitLabel.size() <= 16)) &&
              data.initialBalance is int && data.initialBalance >= 0 && data.initialBalance <= 10000000 &&
              data.remainingBalance is int && data.remainingBalance >= 0 && data.remainingBalance <= 10000000 &&
              data.sourcePlatform is string && isValidSourcePlatform(data.sourcePlatform) &&
@@ -145,6 +152,7 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'brandId', 'brandName', 'title', 'cardNumber', 'pinCode',
                            'barcodeFormat', 'secondaryBarcode', 'secondaryBarcodeFormat',
+                           'voucherType', 'unitLabel',
                            'initialBalance', 'remainingBalance',
                            'sourcePlatform', 'sourceUrl', 'expiresAtMillis', 'status',
                            'pinned', 'notes', 'updatedAt'

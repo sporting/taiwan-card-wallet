@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>拾券（TW Gift Card Wallet）隱私權政策 | Privacy Policy</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --ink: #0f172a;
+      --muted: #475569;
+      --accent: #0057ff;
+      --border: #e2e8f0;
+    }
+    body {
+      margin: 0;
+      padding: 24px 16px 56px;
+      font-family: -apple-system, BlinkMacSystemFont, "Noto Sans TC", "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.7;
+    }
+    main {
+      max-width: 760px;
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 28px 26px;
+      box-shadow: 0 6px 24px rgba(15, 23, 42, 0.05);
+    }
+    h1 { margin-top: 0; font-size: 1.7rem; color: var(--ink); }
+    h2 { margin-top: 26px; font-size: 1.15rem; color: var(--accent); border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+    p, li { color: var(--muted); font-size: 0.96rem; }
+    .meta { font-size: 0.85rem; color: #64748b; margin-bottom: 18px; }
+    .divider { margin: 32px 0; border: 0; border-top: 2px dashed var(--border); }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>拾券 隱私權政策</h1>
+    <p class="meta">最後更新日期：2026 年 12 月 · 適用套件：<code>com.aistudio.twgiftcard.kxmrpq</code></p>
+    <p>歡迎使用「拾券」（以下稱「本應用程式」）。我們重視您的隱私權與票券資產安全，本政策說明本應用程式如何收集、使用、儲存及刪除您的資料。</p>
+    <h2>1. 我們收集的資料類型</h2>
+    <ul>
+      <li><strong>帳號登入資訊：</strong>透過 Google 登入（Firebase Authentication）取得您的使用者識別碼（UID）、顯示名稱與電子郵件地址，僅用於建立與同步您的個人票夾。</li>
+      <li><strong>您主動儲存的票券資料：</strong>包含商家品牌、票券名稱、條碼內容、驗證碼（選填）、面額或兌換數量、有效期限、消費扣抵紀錄與親友分享存證紀錄，儲存於 Google Cloud Firestore 並以帳號權限嚴格隔離。</li>
+    </ul>
+    <h2>2. 相機與相片存取（本機處理、不上傳影像）</h2>
+    <ul>
+      <li><strong>相機權限：</strong>僅於您主動點擊「相機掃描條碼」時啟用，影像全程於裝置本機即時解碼，不會錄影、存檔或上傳至伺服器。</li>
+      <li><strong>相簿截圖匯入：</strong>使用 Android 系統內建的零權限相片選擇器（Photo Picker），本應用程式僅能讀取您明確勾選的截圖，並於裝置本機完成條碼與文字辨識，原始截圖絕不上傳至雲端。</li>
+    </ul>
+    <h2>3. 資料使用與第三方分享</h2>
+    <p>您的資料僅用於提供跨裝置雲端票夾同步與防糾紛分享存證功能。本應用程式不包含第三方廣告追蹤 SDK，亦不會販售、出租或向任何第三方提供您的票券條碼與個人資料。</p>
+    <h2>4. 帳號與雲端資料永久刪除</h2>
+    <p>您可以隨時於本應用程式內前往「統計 → 帳號設定 → <strong>永久刪除帳號與所有雲端資料</strong>」，一鍵永久清除您所有的商品卡、兌換券、交易紀錄、分享存證紀錄與 Firebase 登入帳號。刪除後資料無法復原。</p>
+    <h2>5. 聯絡我們</h2>
+    <p>若您對本隱私權政策或資料安全有任何疑問，請透過 Google Play 商店開發者聯絡信箱與我們聯繫。</p>
+    <hr class="divider" />
+    <h1>Privacy Policy (English Summary)</h1>
+    <p><strong>App Name:</strong> 拾券 (Package ID: <code>com.aistudio.twgiftcard.kxmrpq</code>)</p>
+    <ul>
+      <li><strong>Data Collected:</strong> Google Sign-In identity (Firebase Auth UID, email, display name) and user-authored gift card / voucher entries, transaction logs, and share audit records stored privately per user in Google Cloud Firestore.</li>
+      <li><strong>On-Device Processing:</strong> Camera scanning and screenshot multi-import (via Android Photo Picker) perform barcode and text recognition strictly on-device. Raw photos and screenshots are never uploaded to our servers.</li>
+      <li><strong>No Data Selling:</strong> We do not sell, rent, or share user data with third parties or advertising networks.</li>
+      <li><strong>Account &amp; Data Deletion:</strong> Users can permanently delete their account and all associated cloud data directly inside the app under <em>Insights &gt; Account &gt; Permanently Delete Account &amp; Cloud Data</em>.</li>
+    </ul>
+  </main>
+</body>
+</html>

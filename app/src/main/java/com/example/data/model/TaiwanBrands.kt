@@ -66,6 +66,16 @@ enum class TransactionType(val code: String, val label: String) {
     }
 }
 
+enum class VoucherType(val code: String, val label: String, val shortLabel: String) {
+    BALANCE("BALANCE", "儲值金額卡 (NT$)", "儲值卡"),
+    ITEM_COUNT("ITEM_COUNT", "物品兌換券 (顆/杯/份)", "兌換券");
+
+    companion object {
+        fun fromCode(raw: String): VoucherType =
+            entries.firstOrNull { it.code == raw } ?: BALANCE
+    }
+}
+
 object TaiwanBrandCatalog {
     val allBrands: List<TaiwanBrand> = listOf(
         TaiwanBrand(

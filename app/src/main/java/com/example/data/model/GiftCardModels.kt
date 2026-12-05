@@ -44,6 +44,8 @@ data class GiftCard(
     val barcodeFormat: String = BarcodeFormatOption.CODE_128.code,
     val secondaryBarcode: String = "",
     val secondaryBarcodeFormat: String = BarcodeFormatOption.CODE_128.code,
+    val voucherType: String = VoucherType.BALANCE.code,
+    val unitLabel: String = "份",
     val initialBalance: Long = 0L,
     val remainingBalance: Long = 0L,
     val sourcePlatform: String = SourcePlatformOption.MANUAL.code,
@@ -57,6 +59,15 @@ data class GiftCard(
 ) {
     val cardStatus: CardStatus
         get() = CardStatus.fromCode(status)
+
+    val typeOption: VoucherType
+        get() = VoucherType.fromCode(voucherType)
+
+    val isItemVoucher: Boolean
+        get() = typeOption == VoucherType.ITEM_COUNT
+
+    val displayUnit: String
+        get() = unitLabel.trim().ifBlank { "份" }
 
     val formatOption: BarcodeFormatOption
         get() = BarcodeFormatOption.fromCode(barcodeFormat)
@@ -72,6 +83,16 @@ data class GiftCard(
 
     val brand: TaiwanBrand
         get() = TaiwanBrandCatalog.byId(brandId)
+
+    fun formattedRemaining(): String = formattedAmount(remainingBalance)
+
+    fun formattedInitial(): String = formattedAmount(initialBalance)
+
+    fun formattedAmount(amount: Long): String = if (isItemVoucher) {
+        "$amount $displayUnit"
+    } else {
+        com.example.util.VoucherTextParser.formatCurrency(amount)
+    }
 
     fun maskedCardNumber(): String = if (cardNumber.length > 8) {
         "${cardNumber.take(4)} •••• ${cardNumber.takeLast(4)}"
@@ -145,6 +166,8 @@ data class ParsedVoucherDraft(
     val barcodeFormat: BarcodeFormatOption = BarcodeFormatOption.CODE_128,
     val secondaryBarcode: String = "",
     val secondaryBarcodeFormat: BarcodeFormatOption = BarcodeFormatOption.CODE_128,
+    val voucherType: VoucherType = VoucherType.BALANCE,
+    val unitLabel: String = "份",
     val amount: Long = 0L,
     val sourcePlatform: SourcePlatformOption = SourcePlatformOption.MANUAL,
     val sourceUrl: String = "",

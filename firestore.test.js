@@ -154,6 +154,25 @@ test("Authenticated owner: valid Kotlin card create, list, partial update, pin t
       secondaryBarcodeFormat: "INVALID_FMT",
     })
   );
+
+  // Item-count redemption voucher (e.g., 茶葉蛋 1顆) succeeds, invalid voucherType fails
+  await assertSucceeds(
+    cardsCol.doc("card_711_egg").set({
+      ...validCardPayload(ALICE_UID, 10000),
+      title: "7-ELEVEN 茶葉蛋兌換券",
+      voucherType: "ITEM_COUNT",
+      unitLabel: "顆",
+      initialBalance: 1,
+      remainingBalance: 1,
+    })
+  );
+  await assertFails(
+    cardsCol.doc("card_711_bad_vtype").set({
+      ...validCardPayload(ALICE_UID, 10000),
+      voucherType: "POINTS",
+      unitLabel: "點",
+    })
+  );
 });
 
 test("Cross-user isolation: Alice cannot access Bob's cards or share logs", async () => {
