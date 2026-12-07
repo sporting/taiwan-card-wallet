@@ -18,6 +18,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidInviteCode(code) {
+      return code is string && code.size() >= 6 && code.size() <= 16 && code.matches('^[A-Z0-9]+$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -54,7 +58,43 @@ service cloud.firestore {
       return vType in ['BALANCE', 'ITEM_COUNT'];
     }
 
-    function isValidGiftCard(data, userId) {
+    function isWalletMember(walletId) {
+      return isSignedIn() &&
+             isValidId(walletId) &&
+             request.auth.uid in get(/databases/$(database)/documents/shared_wallets/$(walletId)).data.memberUids;
+    }
+
+    function isValidSharedWallet(data) {
+      return data.keys().hasAll([
+               'name', 'ownerId', 'inviteCode', 'memberUids', 'memberNames', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'name', 'ownerId', 'inviteCode', 'memberUids', 'memberNames', 'createdAt', 'updatedAt'
+             ]) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             isValidInviteCode(data.inviteCode) &&
+             data.memberUids is list &&
+             data.memberUids.size() >= 1 &&
+             data.memberUids.size() <= 20 &&
+             data.memberUids[0] is string &&
+             data.ownerId in data.memberUids &&
+             data.memberNames is map &&
+             data.memberNames.size() <= 20 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidWalletInvite(data) {
+      return data.keys().hasAll(['walletId', 'ownerId', 'walletName', 'createdAt']) &&
+             data.keys().hasOnly(['walletId', 'ownerId', 'walletName', 'createdAt']) &&
+             isValidId(data.walletId) &&
+             data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128 &&
+             data.walletName is string && data.walletName.size() >= 1 && data.walletName.size() <= 60 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidGiftCard(data, expectedUserId) {
       return data.keys().hasAll([
                'userId', 'brandId', 'brandName', 'title', 'cardNumber', 'pinCode',
                'barcodeFormat', 'initialBalance', 'remainingBalance', 'sourcePlatform',
@@ -69,37 +109,84 @@ service cloud.firestore {
                'sourceUrl', 'expiresAtMillis', 'status', 'pinned', 'notes',
                'createdAt', 'updatedAt'
              ]) &&
-             data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+             data.userId is string && data.userId == expectedUserId && data.userId.size() <= 128 &&
              data.brandId is string && data.brandId.size() >= 1 && data.brandId.size() <= 40 &&
              data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 80 &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
-             data.cardNumber is string && data.cardNumber.size() >= 1 && data.cardNumber.size() <= 120 &&
-             data.pinCode is string && data.pinCode.size() <= 60 &&
+             data.cardNumber is string && data.cardNumber.size() >= 1 && data.cardNumber.size() <= 600 &&
+             data.pinCode is string && data.pinCode.size() <= 300 &&
              data.barcodeFormat is string && isValidBarcodeFormat(data.barcodeFormat) &&
-             (!('secondaryBarcode' in data) || (data.secondaryBarcode is string && data.secondaryBarcode.size() <= 120)) &&
+             (!('secondaryBarcode' in data) || (data.secondaryBarcode is string && data.secondaryBarcode.size() <= 600)) &&
              (!('secondaryBarcodeFormat' in data) || (data.secondaryBarcodeFormat is string && isValidBarcodeFormat(data.secondaryBarcodeFormat))) &&
              (!('voucherType' in data) || (data.voucherType is string && isValidVoucherType(data.voucherType))) &&
              (!('unitLabel' in data) || (data.unitLabel is string && data.unitLabel.size() >= 1 && data.unitLabel.size() <= 16)) &&
              data.initialBalance is int && data.initialBalance >= 0 && data.initialBalance <= 10000000 &&
              data.remainingBalance is int && data.remainingBalance >= 0 && data.remainingBalance <= 10000000 &&
              data.sourcePlatform is string && isValidSourcePlatform(data.sourcePlatform) &&
-             data.sourceUrl is string && data.sourceUrl.size() <= 500 &&
+             data.sourceUrl is string && data.sourceUrl.size() <= 1500 &&
              data.expiresAtMillis is int && data.expiresAtMillis >= 0 && data.expiresAtMillis <= 4102444800000 &&
              data.status is string && isValidCardStatus(data.status) &&
              data.pinned is bool &&
-             data.notes is string && data.notes.size() <= 500 &&
+             data.notes is string && data.notes.size() <= 1500 &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
-    function isValidTransaction(data, userId, cardId) {
+    function isValidVaultConfig(data) {
+      return data.keys().hasAll([
+               'version', 'kdf', 'iterations', 'salt', 'wrappedMasterKey', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'version', 'kdf', 'iterations', 'salt', 'wrappedMasterKey', 'createdAt', 'updatedAt'
+             ]) &&
+             data.version is int && data.version == 1 &&
+             data.kdf is string && data.kdf == 'PBKDF2_SHA256' &&
+             data.iterations is int && data.iterations >= 60000 && data.iterations <= 1000000 &&
+             data.salt is string && data.salt.size() >= 16 && data.salt.size() <= 128 &&
+             data.wrappedMasterKey is string && data.wrappedMasterKey.size() >= 40 && data.wrappedMasterKey.size() <= 256 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidEncryptedWalletKey(data, expectedWalletId) {
+      return data.keys().hasAll(['walletId', 'wrappedKey', 'updatedAt']) &&
+             data.keys().hasOnly(['walletId', 'wrappedKey', 'updatedAt']) &&
+             data.walletId is string && data.walletId == expectedWalletId && isValidId(data.walletId) &&
+             data.wrappedKey is string && data.wrappedKey.size() >= 40 && data.wrappedKey.size() <= 256 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isAllowedCardUpdateDiff() {
+      return (
+        // Action: Edit full card details
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'brandId', 'brandName', 'title', 'cardNumber', 'pinCode',
+          'barcodeFormat', 'secondaryBarcode', 'secondaryBarcodeFormat',
+          'voucherType', 'unitLabel',
+          'initialBalance', 'remainingBalance',
+          'sourcePlatform', 'sourceUrl', 'expiresAtMillis', 'status',
+          'pinned', 'notes', 'updatedAt'
+        ]) ||
+        // Action: Quick balance deduction or status transition
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'remainingBalance', 'status', 'updatedAt'
+        ]) ||
+        // Action: Toggle pin
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'pinned', 'updatedAt'
+        ])
+      );
+    }
+
+    function isValidTransaction(data, expectedUserId, cardId) {
       return data.keys().hasAll([
                'userId', 'cardId', 'type', 'amount', 'balanceAfter', 'note', 'createdAt'
              ]) &&
              data.keys().hasOnly([
-               'userId', 'cardId', 'type', 'amount', 'balanceAfter', 'note', 'createdAt'
+               'userId', 'actorName', 'cardId', 'type', 'amount', 'balanceAfter', 'note', 'createdAt'
              ]) &&
-             data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+             data.userId is string && data.userId == expectedUserId && data.userId.size() <= 128 &&
+             (!('actorName' in data) || (data.actorName is string && data.actorName.size() <= 80)) &&
              data.cardId is string && data.cardId == cardId && data.cardId.size() <= 128 &&
              data.type is string && isValidTransactionType(data.type) &&
              data.amount is int && data.amount >= 0 && data.amount <= 10000000 &&
@@ -108,7 +195,7 @@ service cloud.firestore {
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
-    function isValidShareLog(data, userId, cardId) {
+    function isValidShareLog(data, expectedUserId, cardId) {
       return data.keys().hasAll([
                'userId', 'cardId', 'cardTitle', 'brandName', 'receiptCode',
                'recipientName', 'recipientContact', 'channel', 'sharedScope',
@@ -119,7 +206,7 @@ service cloud.firestore {
                'recipientName', 'recipientContact', 'channel', 'sharedScope',
                'balanceAtShare', 'includedPin', 'cardNumberMasked', 'note', 'createdAt'
              ]) &&
-             data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+             data.userId is string && data.userId == expectedUserId && data.userId.size() <= 128 &&
              data.cardId is string && data.cardId == cardId && data.cardId.size() <= 128 &&
              data.cardTitle is string && data.cardTitle.size() >= 1 && data.cardTitle.size() <= 120 &&
              data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 80 &&
@@ -135,6 +222,34 @@ service cloud.firestore {
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
+    // Zero-Knowledge E2EE Vault Config (owner-only)
+    match /users/{userId}/vault/{docId} {
+      allow get: if isOwner(userId) && docId == 'config';
+      allow list: if false;
+      allow create: if isOwner(userId) &&
+                       docId == 'config' &&
+                       isValidVaultConfig(incoming());
+      allow update: if isOwner(userId) &&
+                       docId == 'config' &&
+                       isValidVaultConfig(incoming()) &&
+                       incoming().createdAt == existing().createdAt;
+      allow delete: if isOwner(userId) && docId == 'config';
+    }
+
+    // Encrypted Shared-Wallet Key Backup (wrapped with each user's personal master key)
+    match /users/{userId}/wallet_keys/{walletId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(walletId);
+      allow create: if isOwner(userId) &&
+                       isValidId(walletId) &&
+                       isValidEncryptedWalletKey(incoming(), walletId);
+      allow update: if isOwner(userId) &&
+                       isValidId(walletId) &&
+                       isValidEncryptedWalletKey(incoming(), walletId);
+      allow delete: if isOwner(userId) && isValidId(walletId);
+    }
+
+    // Personal Wallet
     match /users/{userId}/cards/{cardId} {
       allow list: if isOwner(userId);
       allow get: if isOwner(userId) && isValidId(cardId);
@@ -147,25 +262,8 @@ service cloud.firestore {
                        isValidId(cardId) &&
                        isValidGiftCard(incoming(), userId) &&
                        incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt && (
-                         // Action: Edit full card details
-                         incoming().diff(existing()).affectedKeys().hasOnly([
-                           'brandId', 'brandName', 'title', 'cardNumber', 'pinCode',
-                           'barcodeFormat', 'secondaryBarcode', 'secondaryBarcodeFormat',
-                           'voucherType', 'unitLabel',
-                           'initialBalance', 'remainingBalance',
-                           'sourcePlatform', 'sourceUrl', 'expiresAtMillis', 'status',
-                           'pinned', 'notes', 'updatedAt'
-                         ]) ||
-                         // Action: Quick balance deduction or status transition
-                         incoming().diff(existing()).affectedKeys().hasOnly([
-                           'remainingBalance', 'status', 'updatedAt'
-                         ]) ||
-                         // Action: Toggle pin
-                         incoming().diff(existing()).affectedKeys().hasOnly([
-                           'pinned', 'updatedAt'
-                         ])
-                       );
+                       incoming().createdAt == existing().createdAt &&
+                       isAllowedCardUpdateDiff();
 
       allow delete: if isOwner(userId) && isValidId(cardId);
 
@@ -188,7 +286,6 @@ service cloud.firestore {
         allow list: if isOwner(userId) && isValidId(cardId);
         allow get: if isOwner(userId) && isValidId(cardId) && isValidId(logId);
 
-        // Append-only dispute-proof audit trail: parent card must exist, cannot be edited once created
         allow create: if isOwner(userId) &&
                          isValidId(cardId) &&
                          isValidId(logId) &&
@@ -198,6 +295,133 @@ service cloud.firestore {
         allow update: if false;
 
         allow delete: if isOwner(userId) && isValidId(cardId) && isValidId(logId);
+      }
+    }
+
+    // Secret Invite Lookup (direct get only; never listable)
+    match /wallet_invites/{inviteCode} {
+      allow list: if false;
+      allow get: if isSignedIn() && isValidInviteCode(inviteCode);
+
+      allow create: if isSignedIn() &&
+                       isValidInviteCode(inviteCode) &&
+                       isValidWalletInvite(incoming()) &&
+                       getAfter(/databases/$(database)/documents/shared_wallets/$(incoming().walletId)).data.ownerId == request.auth.uid &&
+                       getAfter(/databases/$(database)/documents/shared_wallets/$(incoming().walletId)).data.inviteCode == inviteCode;
+
+      allow update: if false;
+
+      allow delete: if isSignedIn() &&
+                       isValidInviteCode(inviteCode) &&
+                       existing().ownerId == request.auth.uid;
+    }
+
+    // Shared Family / Group Wallets
+    match /shared_wallets/{walletId} {
+      // Query Enforcer: client MUST filter with whereArrayContains("memberUids", uid)
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+      allow get: if isSignedIn() && isValidId(walletId) && request.auth.uid in resource.data.memberUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(walletId) &&
+                       isValidSharedWallet(incoming()) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().memberUids.size() == 1 &&
+                       incoming().memberUids[0] == request.auth.uid;
+
+      allow update: if isSignedIn() &&
+                       isValidId(walletId) &&
+                       isValidSharedWallet(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Action: Owner manages name, inviteCode, or removes/updates members
+                         (
+                           request.auth.uid == existing().ownerId &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'name', 'inviteCode', 'memberUids', 'memberNames', 'updatedAt'
+                           ])
+                         ) ||
+                         // Action: Invited user joins via active inviteCode
+                         (
+                           !(request.auth.uid in existing().memberUids) &&
+                           request.auth.uid in incoming().memberUids &&
+                           incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                           incoming().memberUids.hasAll(existing().memberUids) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'memberUids', 'memberNames', 'updatedAt'
+                           ]) &&
+                           incoming().memberNames.diff(existing().memberNames).affectedKeys().hasOnly([request.auth.uid]) &&
+                           (!(request.auth.uid in incoming().memberNames) || (
+                             incoming().memberNames[request.auth.uid] is string &&
+                             incoming().memberNames[request.auth.uid].size() >= 1 &&
+                             incoming().memberNames[request.auth.uid].size() <= 60
+                           )) &&
+                           exists(/databases/$(database)/documents/wallet_invites/$(existing().inviteCode))
+                         ) ||
+                         // Action: Non-owner member leaves the shared wallet
+                         (
+                           request.auth.uid in existing().memberUids &&
+                           request.auth.uid != existing().ownerId &&
+                           !(request.auth.uid in incoming().memberUids) &&
+                           incoming().memberUids.size() == existing().memberUids.size() - 1 &&
+                           existing().memberUids.hasAll(incoming().memberUids) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'memberUids', 'memberNames', 'updatedAt'
+                           ]) &&
+                           incoming().memberNames.diff(existing().memberNames).affectedKeys().hasOnly([request.auth.uid])
+                         )
+                       );
+
+      allow delete: if isSignedIn() &&
+                       isValidId(walletId) &&
+                       existing().ownerId == request.auth.uid;
+
+      match /cards/{cardId} {
+        allow list: if isWalletMember(walletId);
+        allow get: if isWalletMember(walletId) && isValidId(cardId);
+
+        allow create: if isWalletMember(walletId) &&
+                         isValidId(cardId) &&
+                         isValidGiftCard(incoming(), request.auth.uid);
+
+        allow update: if isWalletMember(walletId) &&
+                         isValidId(cardId) &&
+                         isValidGiftCard(incoming(), existing().userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isAllowedCardUpdateDiff();
+
+        allow delete: if isWalletMember(walletId) && isValidId(cardId);
+
+        match /transactions/{transactionId} {
+          allow list: if isWalletMember(walletId) && isValidId(cardId);
+          allow get: if isWalletMember(walletId) && isValidId(cardId) && isValidId(transactionId);
+
+          allow create: if isWalletMember(walletId) &&
+                           isValidId(cardId) &&
+                           isValidId(transactionId) &&
+                           isValidTransaction(incoming(), request.auth.uid, cardId) &&
+                           exists(/databases/$(database)/documents/shared_wallets/$(walletId)/cards/$(cardId));
+
+          allow update: if false;
+
+          allow delete: if isWalletMember(walletId) && isValidId(cardId) && isValidId(transactionId);
+        }
+
+        match /share_logs/{logId} {
+          allow list: if isWalletMember(walletId) && isValidId(cardId);
+          allow get: if isWalletMember(walletId) && isValidId(cardId) && isValidId(logId);
+
+          allow create: if isWalletMember(walletId) &&
+                           isValidId(cardId) &&
+                           isValidId(logId) &&
+                           isValidShareLog(incoming(), request.auth.uid, cardId) &&
+                           exists(/databases/$(database)/documents/shared_wallets/$(walletId)/cards/$(cardId));
+
+          allow update: if false;
+
+          allow delete: if isWalletMember(walletId) && isValidId(cardId) && isValidId(logId);
+        }
       }
     }
   }

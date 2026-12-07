@@ -2,12 +2,12 @@
   "entities": {
     "GiftCard": {
       "title": "GiftCard",
-      "description": "A Taiwan gift card, store commodity card, or e-voucher stored in a user's wallet.",
+      "description": "A Taiwan gift card, store commodity card, or e-voucher stored in a personal or shared wallet.",
       "type": "object",
       "properties": {
         "userId": {
           "type": "string",
-          "description": "Owner Firebase Auth UID."
+          "description": "Creator Firebase Auth UID."
         },
         "brandId": {
           "type": "string",
@@ -23,11 +23,11 @@
         },
         "cardNumber": {
           "type": "string",
-          "description": "Primary barcode number, QR payload, or voucher redemption code."
+          "description": "Client-side AES-256-GCM encrypted (enc:v1:...) primary barcode number, QR payload, or voucher redemption code."
         },
         "pinCode": {
           "type": "string",
-          "description": "Optional verification PIN or password printed alongside the voucher."
+          "description": "Optional client-side AES-256-GCM encrypted (enc:v1:...) verification PIN or password."
         },
         "barcodeFormat": {
           "type": "string",
@@ -36,7 +36,7 @@
         },
         "secondaryBarcode": {
           "type": "string",
-          "description": "Optional second barcode payload for dual-barcode Taiwan gift cards (e.g., 7-ELEVEN two-bar vouchers)."
+          "description": "Optional client-side AES-256-GCM encrypted (enc:v1:...) second barcode payload for dual-barcode Taiwan gift cards."
         },
         "secondaryBarcodeFormat": {
           "type": "string",
@@ -124,7 +124,11 @@
       "properties": {
         "userId": {
           "type": "string",
-          "description": "Owner Firebase Auth UID."
+          "description": "Firebase Auth UID of the member who recorded this transaction."
+        },
+        "actorName": {
+          "type": "string",
+          "description": "Optional display name of the member who recorded the transaction in a shared wallet."
         },
         "cardId": {
           "type": "string",
@@ -137,11 +141,11 @@
         },
         "amount": {
           "type": "integer",
-          "description": "Transaction amount in NT$."
+          "description": "Transaction amount in NT$ or item count."
         },
         "balanceAfter": {
           "type": "integer",
-          "description": "Remaining balance in NT$ immediately after this transaction."
+          "description": "Remaining balance in NT$ or item count immediately after this transaction."
         },
         "note": {
           "type": "string",
@@ -170,7 +174,7 @@
       "properties": {
         "userId": {
           "type": "string",
-          "description": "Owner Firebase Auth UID."
+          "description": "Firebase Auth UID of the user who logged the share."
         },
         "cardId": {
           "type": "string",
@@ -208,7 +212,7 @@
         },
         "balanceAtShare": {
           "type": "integer",
-          "description": "Remaining balance in NT$ snapshot at the exact time of sharing."
+          "description": "Remaining balance in NT$ or item count snapshot at the exact time of sharing."
         },
         "includedPin": {
           "type": "boolean",
@@ -244,26 +248,216 @@
         "note",
         "createdAt"
       ]
+    },
+    "SharedWallet": {
+      "title": "SharedWallet",
+      "description": "A family or group shared wallet whose gift cards and transactions sync in real time across bounded members (up to 20).",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Display name of the shared wallet (e.g., 家庭共用票夾)."
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the wallet owner."
+        },
+        "inviteCode": {
+          "type": "string",
+          "description": "Active secret invite code (uppercase alphanumeric, 6-16 chars) used to join."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Bounded list (1-20) of Firebase Auth UIDs belonging to this shared wallet."
+        },
+        "memberNames": {
+          "type": "object",
+          "description": "Map of member UID to non-PII display nickname for attribution."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "name",
+        "ownerId",
+        "inviteCode",
+        "memberUids",
+        "memberNames",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WalletInvite": {
+      "title": "WalletInvite",
+      "description": "Secret invite-code lookup document (keyed by inviteCode) allowing invited users to resolve the target shared wallet ID without enabling enumeration.",
+      "type": "object",
+      "properties": {
+        "walletId": {
+          "type": "string",
+          "description": "Target SharedWallet document ID."
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID of the target shared wallet."
+        },
+        "walletName": {
+          "type": "string",
+          "description": "Snapshot display name of the shared wallet."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "walletId",
+        "ownerId",
+        "walletName",
+        "createdAt"
+      ]
+    },
+    "VaultConfig": {
+      "title": "VaultConfig",
+      "description": "Zero-knowledge client-side E2EE vault configuration storing PBKDF2 salt and AES-256-GCM wrapped personal master key. Raw passphrase and master key never leave the device.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "description": "Encryption scheme version (1)."
+        },
+        "kdf": {
+          "type": "string",
+          "enum": ["PBKDF2_SHA256"],
+          "description": "Key derivation function used to derive KEK from user passphrase."
+        },
+        "iterations": {
+          "type": "integer",
+          "description": "PBKDF2 iteration count (>= 60000)."
+        },
+        "salt": {
+          "type": "string",
+          "description": "Base64URL-encoded 16-byte random salt."
+        },
+        "wrappedMasterKey": {
+          "type": "string",
+          "description": "Base64URL-encoded AES-256-GCM wrapped 256-bit personal master key."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "version",
+        "kdf",
+        "iterations",
+        "salt",
+        "wrappedMasterKey",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EncryptedWalletKey": {
+      "title": "EncryptedWalletKey",
+      "description": "A shared wallet's 256-bit AES key wrapped with the member's own personal master key for seamless multi-device zero-knowledge sync.",
+      "type": "object",
+      "properties": {
+        "walletId": {
+          "type": "string",
+          "description": "SharedWallet document ID."
+        },
+        "wrappedKey": {
+          "type": "string",
+          "description": "Base64URL-encoded AES-256-GCM wrapped shared wallet key."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "walletId",
+        "wrappedKey",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
+    "/users/{userId}/vault/{docId}": {
+      "schema": {
+        "$ref": "#/entities/VaultConfig"
+      },
+      "description": "Owner-only zero-knowledge E2EE vault key configuration (docId = config)."
+    },
+    "/users/{userId}/wallet_keys/{walletId}": {
+      "schema": {
+        "$ref": "#/entities/EncryptedWalletKey"
+      },
+      "description": "Owner-only encrypted backup of shared wallet decryption keys wrapped with the user's personal master key."
+    },
     "/users/{userId}/cards/{cardId}": {
       "schema": {
         "$ref": "#/entities/GiftCard"
       },
-      "description": "User-scoped collection of Taiwan gift cards and e-vouchers."
+      "description": "User-scoped personal collection of Taiwan gift cards and e-vouchers."
     },
     "/users/{userId}/cards/{cardId}/transactions/{transactionId}": {
       "schema": {
         "$ref": "#/entities/CardTransaction"
       },
-      "description": "User-scoped balance usage and adjustment history for each gift card."
+      "description": "User-scoped balance usage and adjustment history for each personal gift card."
     },
     "/users/{userId}/cards/{cardId}/share_logs/{logId}": {
       "schema": {
         "$ref": "#/entities/ShareLog"
       },
-      "description": "Immutable, append-only audit trail for gift card sharing and transfers to prevent disputes."
+      "description": "Immutable, append-only audit trail for personal gift card sharing and transfers."
+    },
+    "/shared_wallets/{walletId}": {
+      "schema": {
+        "$ref": "#/entities/SharedWallet"
+      },
+      "description": "Shared family/group wallet metadata and membership list."
+    },
+    "/shared_wallets/{walletId}/cards/{cardId}": {
+      "schema": {
+        "$ref": "#/entities/GiftCard"
+      },
+      "description": "Gift cards and redemption vouchers shared among members of a SharedWallet."
+    },
+    "/shared_wallets/{walletId}/cards/{cardId}/transactions/{transactionId}": {
+      "schema": {
+        "$ref": "#/entities/CardTransaction"
+      },
+      "description": "Append-only usage history for shared wallet cards with member attribution."
+    },
+    "/shared_wallets/{walletId}/cards/{cardId}/share_logs/{logId}": {
+      "schema": {
+        "$ref": "#/entities/ShareLog"
+      },
+      "description": "Immutable share audit logs for shared wallet cards."
+    },
+    "/wallet_invites/{inviteCode}": {
+      "schema": {
+        "$ref": "#/entities/WalletInvite"
+      },
+      "description": "Direct-get-only invite code lookup table mapping an active inviteCode to a SharedWallet ID."
     }
   }
 }

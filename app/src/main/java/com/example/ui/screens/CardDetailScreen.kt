@@ -763,7 +763,7 @@ fun CardDetailScreen(
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "雲端防竄改",
+                                text = "本機存證",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = EmeraldVerified
                             )
@@ -804,7 +804,7 @@ fun CardDetailScreen(
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                             ) {
                                 Text(
-                                    text = "尚無分享紀錄。將禮券分享給親友時，系統會自動鎖定伺服器時間、當下餘額與接收對象作為存證，避免後續爭議。",
+                                    text = "尚無分享紀錄。將禮券分享給親友時，系統會於本機自動記錄時間、當下餘額、接收對象與存證編號，方便日後核對。",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(16.dp)
@@ -1196,7 +1196,7 @@ private fun ShareVoucherSheetContent(
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
-                    text = "防糾紛保護：送出前會先寫入雲端不可竄改紀錄（含伺服器時間戳記、當下${if (card.isItemVoucher) "剩餘數量" else "餘額"} ${card.formattedRemaining()}、對象與唯一存證編號），日後無法被修改。",
+                    text = "分享紀錄保護：送出前會先於本機記錄分享時間、當下${if (card.isItemVoucher) "剩餘數量" else "餘額"} ${card.formattedRemaining()}、接收對象與唯一存證編號，方便日後核對並隨備份檔保存。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -1392,7 +1392,7 @@ private fun ShareVoucherSheetContent(
                 .height(48.dp)
                 .testTag("confirm_share_log_only_button")
         ) {
-            Text("當面出示條碼（僅留存雲端存證紀錄）")
+            Text("當面出示條碼（僅留存本機存證紀錄）")
         }
     }
 }
@@ -1403,7 +1403,7 @@ private fun ShareLogAuditCard(
     card: GiftCard,
     onCopyProof: () -> Unit
 ) {
-    val timeMillis = log.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+    val timeMillis = log.createdAtMillis
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -1495,7 +1495,7 @@ private fun ShareLogAuditCard(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "伺服器時間 ${VoucherTextParser.formatDateTime(timeMillis)}",
+                        text = "紀錄時間 ${VoucherTextParser.formatDateTime(timeMillis)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1543,11 +1543,11 @@ private fun buildOutgoingShareMessage(
 }
 
 private fun buildAuditProofText(log: ShareLog, card: GiftCard): String {
-    val timeMillis = log.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+    val timeMillis = log.createdAtMillis
     return buildString {
         appendLine("【拾券 · 分享防糾紛存證摘要】")
         appendLine("存證編號：${log.receiptCode}")
-        appendLine("雲端時間：${VoucherTextParser.formatDateTime(timeMillis)}")
+        appendLine("紀錄時間：${VoucherTextParser.formatDateTime(timeMillis)}")
         appendLine("商品卡：${log.brandName} - ${log.cardTitle}")
         appendLine("卡號末碼：${log.cardNumberMasked}")
         appendLine("接收對象：${log.recipientName}${if (log.recipientContact.isNotBlank()) " (${log.recipientContact})" else ""}")
@@ -1589,7 +1589,7 @@ private fun TransactionItemCard(tx: CardTransaction, card: GiftCard) {
         TransactionType.ADJUST -> "="
     }
     val amountColor = if (isSpend) MaterialTheme.colorScheme.error else EmeraldVerified
-    val timeMillis = tx.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+    val timeMillis = tx.createdAtMillis
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -1620,7 +1620,13 @@ private fun TransactionItemCard(tx: CardTransaction, card: GiftCard) {
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = VoucherTextParser.formatDateTime(timeMillis),
+                        text = buildString {
+                            append(VoucherTextParser.formatDateTime(timeMillis))
+                            if (tx.actorName.isNotBlank()) {
+                                append(" · ")
+                                append(tx.actorName)
+                            }
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

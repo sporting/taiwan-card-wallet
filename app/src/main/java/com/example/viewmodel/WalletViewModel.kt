@@ -3,7 +3,7 @@ package com.example.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.data.firestore.GiftCardRepository
+import com.example.data.local.LocalGiftCardRepository
 import com.example.data.model.BarcodeFormatOption
 import com.example.data.model.CardStatus
 import com.example.data.model.CardTransaction
@@ -16,10 +16,8 @@ import com.example.data.model.SourcePlatformOption
 import com.example.data.model.TransactionType
 import com.example.data.model.UiState
 import com.example.data.model.VoucherType
-import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -51,8 +49,7 @@ data class WalletSummary(
 )
 
 class WalletViewModel(
-    private val repository: GiftCardRepository,
-    private val currentUserId: String
+    private val repository: LocalGiftCardRepository
 ) : ViewModel() {
 
     private val _searchQuery = MutableStateFlow("")
@@ -82,24 +79,20 @@ class WalletViewModel(
     private val _isSaving = MutableStateFlow(false)
     val isSaving: StateFlow<Boolean> = _isSaving.asStateFlow()
 
-    val cardsState: StateFlow<UiState<List<GiftCard>>> = repository.observeCards(currentUserId)
+    val cardsState: StateFlow<UiState<List<GiftCard>>> = repository.observeCards()
         .map<List<GiftCard>, UiState<List<GiftCard>>> { list ->
             val sorted = list.sortedWith(
                 compareByDescending<GiftCard> { it.pinned }
                     .thenBy { it.cardStatus != CardStatus.ACTIVE }
                     .thenBy { if (it.expiresAtMillis > 0L) it.expiresAtMillis else Long.MAX_VALUE }
-                    .thenByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L }
+                    .thenByDescending { it.updatedAtMillis }
             )
             UiState.Success(sorted)
         }
         .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            Log.w(TAG, "Error observing gift cards", rootError)
-            emit(UiState.Error(rootError.localizedMessage ?: "無法載入商品卡資料"))
+            if (error is CancellationException) throw error
+            Log.w(TAG, "Error observing local gift cards", error)
+            emit(UiState.Error(error.localizedMessage ?: "無法載入本機商品卡資料"))
         }
         .stateIn(
             scope = viewModelScope,
@@ -170,7 +163,13 @@ class WalletViewModel(
             if (cardId.isNullOrBlank()) {
                 flowOf<UiState<List<CardTransaction>>>(UiState.Success(emptyList()))
             } else {
-                observeTransactionsUiState(cardId)
+                repository.observeTransactions(cardId)
+                    .map<List<CardTransaction>, UiState<List<CardTransaction>>> { UiState.Success(it) }
+                    .catch { error ->
+                        if (error is CancellationException) throw error
+                        Log.w(TAG, "Error observing card transactions", error)
+                        emit(UiState.Error(error.localizedMessage ?: "無法載入消費紀錄"))
+                    }
             }
         }
         .stateIn(
@@ -185,7 +184,13 @@ class WalletViewModel(
             if (cardId.isNullOrBlank()) {
                 flowOf<UiState<List<ShareLog>>>(UiState.Success(emptyList()))
             } else {
-                observeShareLogsUiState(cardId)
+                repository.observeShareLogs(cardId)
+                    .map<List<ShareLog>, UiState<List<ShareLog>>> { UiState.Success(it) }
+                    .catch { error ->
+                        if (error is CancellationException) throw error
+                        Log.w(TAG, "Error observing share logs", error)
+                        emit(UiState.Error(error.localizedMessage ?: "無法載入分享存證紀錄"))
+                    }
             }
         }
         .stateIn(
@@ -193,32 +198,6 @@ class WalletViewModel(
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = UiState.Loading
         )
-
-    private fun observeTransactionsUiState(cardId: String): Flow<UiState<List<CardTransaction>>> =
-        repository.observeTransactions(currentUserId, cardId)
-            .map<List<CardTransaction>, UiState<List<CardTransaction>>> { UiState.Success(it) }
-            .catch { error ->
-                val firestoreError = generateSequence(error) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>()
-                    .firstOrNull()
-                if (firestoreError == null && error is CancellationException) throw error
-                val rootError = firestoreError ?: error
-                Log.w(TAG, "Error observing card transactions", rootError)
-                emit(UiState.Error(rootError.localizedMessage ?: "無法載入消費紀錄"))
-            }
-
-    private fun observeShareLogsUiState(cardId: String): Flow<UiState<List<ShareLog>>> =
-        repository.observeShareLogs(currentUserId, cardId)
-            .map<List<ShareLog>, UiState<List<ShareLog>>> { UiState.Success(it) }
-            .catch { error ->
-                val firestoreError = generateSequence(error) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>()
-                    .firstOrNull()
-                if (firestoreError == null && error is CancellationException) throw error
-                val rootError = firestoreError ?: error
-                Log.w(TAG, "Error observing share logs", rootError)
-                emit(UiState.Error(rootError.localizedMessage ?: "無法載入分享存證紀錄"))
-            }
 
     fun onSearchQueryChanged(query: String) {
         _searchQuery.value = query
@@ -298,7 +277,7 @@ class WalletViewModel(
             _isSaving.value = false
             result.onSuccess { newId ->
                 _pendingDraft.value = null
-                _snackbarMessage.value = "已收納「$title」至拾券"
+                _snackbarMessage.value = "已收納「$title」至本機票夾"
                 onSaved(newId)
             }.onFailure { err ->
                 _snackbarMessage.value = err.localizedMessage ?: "儲存失敗，請檢查欄位後再試"
@@ -316,7 +295,7 @@ class WalletViewModel(
             _isSaving.value = false
             result.onSuccess { savedCount ->
                 _batchDrafts.value = emptyList()
-                _snackbarMessage.value = "已一次收納 $savedCount 張票券至拾券！"
+                _snackbarMessage.value = "已一次收納 $savedCount 張票券至本機票夾！"
                 onSaved()
             }.onFailure { err ->
                 _snackbarMessage.value = err.localizedMessage ?: "批次儲存失敗，請稍後再試"
@@ -429,7 +408,7 @@ class WalletViewModel(
             )
             _isSaving.value = false
             result.onSuccess { createdLog ->
-                _snackbarMessage.value = "已建立分享存證（${createdLog.receiptCode}）"
+                _snackbarMessage.value = "已建立分享紀錄（${createdLog.receiptCode}）"
                 onLogged(createdLog)
             }.onFailure { err ->
                 _snackbarMessage.value = err.localizedMessage ?: "無法建立分享紀錄，請稍後再試"
@@ -478,16 +457,51 @@ class WalletViewModel(
         }
     }
 
-    fun deleteAccountAndData(onDeleted: () -> Unit) {
+    fun generateBackupJson(
+        passphrase: String?,
+        onReady: (String) -> Unit
+    ) {
         viewModelScope.launch {
             _isSaving.value = true
-            val result = repository.deleteAllUserDataAndAccount()
+            val result = repository.exportBackupJson(passphrase)
+            _isSaving.value = false
+            result.onSuccess { json ->
+                onReady(json)
+            }.onFailure { err ->
+                _snackbarMessage.value = err.localizedMessage ?: "建立備份檔失敗"
+            }
+        }
+    }
+
+    fun importBackupJson(
+        rawJson: String,
+        passphrase: String?,
+        replaceExisting: Boolean,
+        onCompleted: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.importBackupJson(rawJson, passphrase, replaceExisting)
+            _isSaving.value = false
+            result.onSuccess { summary ->
+                val modeLabel = if (replaceExisting) "完整還原" else "合併匯入"
+                _snackbarMessage.value = "已$modeLabel ${summary.cardCount} 張票券與 ${summary.transactionCount} 筆紀錄"
+                onCompleted()
+            }.onFailure { err ->
+                _snackbarMessage.value = err.localizedMessage ?: "匯入備份檔失敗，請確認密碼或檔案格式"
+            }
+        }
+    }
+
+    fun clearAllLocalData() {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.clearAllLocalData()
             _isSaving.value = false
             result.onSuccess {
-                _snackbarMessage.value = "已永久刪除帳號與所有雲端票券資料"
-                onDeleted()
+                _snackbarMessage.value = "已清空本機所有票券與紀錄"
             }.onFailure { err ->
-                _snackbarMessage.value = err.localizedMessage ?: "刪除帳號失敗，請重新登入後再試"
+                _snackbarMessage.value = err.localizedMessage ?: "清空資料失敗"
             }
         }
     }

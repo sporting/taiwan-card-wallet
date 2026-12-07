@@ -66,6 +66,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -121,6 +123,7 @@ fun WalletScreen(
     onStatusFilterSelected: (WalletStatusFilter) -> Unit,
     onCardClick: (GiftCard) -> Unit,
     onTogglePin: (GiftCard) -> Unit,
+    onMultiSelectModeChanged: (Boolean) -> Unit = {},
     onStartMultiCheckout: (List<String>) -> Unit,
     onLaunchCameraScan: () -> Unit,
     onLaunchScreenshotImport: () -> Unit,
@@ -139,6 +142,13 @@ fun WalletScreen(
     var cardLayout by rememberSaveable { mutableStateOf(WalletCardLayout.SHOWCASE) }
     var multiSelectMode by rememberSaveable { mutableStateOf(false) }
     val selectedCheckoutIds = remember { mutableStateListOf<String>() }
+
+    LaunchedEffect(multiSelectMode) {
+        onMultiSelectModeChanged(multiSelectMode)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onMultiSelectModeChanged(false) }
+    }
 
     fun toggleCardForCheckout(card: GiftCard) {
         if (selectedCheckoutIds.contains(card.id)) {
@@ -278,33 +288,49 @@ fun WalletScreen(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.secondary,
-                shadowElevation = 8.dp
+                shadowElevation = 10.dp
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    IconButton(
+                        onClick = {
+                            multiSelectMode = false
+                            selectedCheckoutIds.clear()
+                        },
+                        modifier = Modifier.testTag("cancel_multi_select_bar_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "取消挑卡連刷",
+                            tint = MaterialTheme.colorScheme.onSecondary
+                        )
+                    }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = if (selectedCheckoutIds.isEmpty()) {
-                                "請點選要連續刷的卡片"
+                                "請點選要連刷的卡片"
                             } else {
-                                "已依序選擇 ${selectedCheckoutIds.size} 張票券"
+                                "已選 ${selectedCheckoutIds.size} 張票券"
                             },
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSecondary,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "結帳頁會依序顯示條碼與「✓ 已刷過」狀態",
+                            text = if (selectedCheckoutIds.isEmpty()) {
+                                "依點選順序排列條碼"
+                            } else {
+                                "點擊右側開始顯示條碼連刷"
+                            },
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.78f)
+                            color = MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.80f)
                         )
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
                     Button(
                         onClick = {
                             val queue = selectedCheckoutIds.toList()
@@ -317,9 +343,25 @@ fun WalletScreen(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary
                         ),
-                        modifier = Modifier.testTag("launch_selected_checkout_button")
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("launch_selected_checkout_button")
                     ) {
-                        Text("開始連刷", fontWeight = FontWeight.Bold)
+                        Icon(
+                            imageVector = Icons.Rounded.QrCodeScanner,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (selectedCheckoutIds.isEmpty()) {
+                                "前往刷條碼"
+                            } else {
+                                "刷條碼 (${selectedCheckoutIds.size})"
+                            },
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
@@ -380,6 +422,7 @@ private fun WalletHeaderSection(
     onLaunchSmsImport: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+
         // Matte Obsidian Hero Wallet Card
         Surface(
             modifier = Modifier.fillMaxWidth(),

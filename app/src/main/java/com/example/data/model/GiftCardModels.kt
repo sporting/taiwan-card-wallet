@@ -1,10 +1,10 @@
 package com.example.data.model
 
-import androidx.annotation.Keep
-import com.google.firebase.Timestamp
-import com.google.firebase.firestore.DocumentId
-import com.google.firebase.firestore.IgnoreExtraProperties
-import com.google.firebase.firestore.ServerTimestamp
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+import java.util.UUID
 
 enum class ShareChannel(val code: String, val label: String) {
     LINE("LINE", "LINE"),
@@ -31,11 +31,9 @@ enum class ShareScope(val code: String, val label: String, val description: Stri
     }
 }
 
-@Keep
-@IgnoreExtraProperties
+@Entity(tableName = "gift_cards")
 data class GiftCard(
-    @DocumentId val id: String = "",
-    val userId: String = "",
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
     val brandId: String = "other",
     val brandName: String = "",
     val title: String = "",
@@ -54,8 +52,8 @@ data class GiftCard(
     val status: String = CardStatus.ACTIVE.code,
     val pinned: Boolean = false,
     val notes: String = "",
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis()
 ) {
     val cardStatus: CardStatus
         get() = CardStatus.fromCode(status)
@@ -115,27 +113,46 @@ data class GiftCard(
     }
 }
 
-@Keep
-@IgnoreExtraProperties
+@Entity(
+    tableName = "card_transactions",
+    foreignKeys = [
+        ForeignKey(
+            entity = GiftCard::class,
+            parentColumns = ["id"],
+            childColumns = ["cardId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index(value = ["cardId"])]
+)
 data class CardTransaction(
-    @DocumentId val id: String = "",
-    val userId: String = "",
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val actorName: String = "",
     val cardId: String = "",
     val type: String = TransactionType.SPEND.code,
     val amount: Long = 0L,
     val balanceAfter: Long = 0L,
     val note: String = "",
-    @ServerTimestamp val createdAt: Timestamp? = null
+    val createdAtMillis: Long = System.currentTimeMillis()
 ) {
     val transactionType: TransactionType
         get() = TransactionType.fromCode(type)
 }
 
-@Keep
-@IgnoreExtraProperties
+@Entity(
+    tableName = "share_logs",
+    foreignKeys = [
+        ForeignKey(
+            entity = GiftCard::class,
+            parentColumns = ["id"],
+            childColumns = ["cardId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index(value = ["cardId"])]
+)
 data class ShareLog(
-    @DocumentId val id: String = "",
-    val userId: String = "",
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
     val cardId: String = "",
     val cardTitle: String = "",
     val brandName: String = "",
@@ -148,7 +165,7 @@ data class ShareLog(
     val includedPin: Boolean = false,
     val cardNumberMasked: String = "",
     val note: String = "",
-    @ServerTimestamp val createdAt: Timestamp? = null
+    val createdAtMillis: Long = System.currentTimeMillis()
 ) {
     val shareChannel: ShareChannel
         get() = ShareChannel.fromCode(channel)
