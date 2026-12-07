@@ -1,4 +1,4 @@
-name: Build debug APK
+name: Build 拾券 APK
 
 on:
   workflow_dispatch:
@@ -59,6 +59,20 @@ jobs:
           fi
           keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:"
 
+      - name: Restore release keystore
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+        run: |
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > my-upload-key.jks
+            echo "Restored my-upload-key.jks from RELEASE_KEYSTORE_BASE64 secret"
+          else
+            echo "::error::Missing RELEASE_KEYSTORE_BASE64 secret is not set"
+            exit 1
+          fi
+          keytool -list -v -keystore my-upload-key.jks -alias upload -storepass "$STORE_PASSWORD" 2>/dev/null | grep -E "SHA1:|SHA256:" || true
+
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v3
         with:
@@ -67,11 +81,24 @@ jobs:
       - name: Build debug APK
         run: gradle assembleDebug --no-daemon
 
+      - name: Build release APK
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: gradle assembleRelease --no-daemon
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: shiquan-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Upload release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: shiquan-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
       - name: Publish debug release
@@ -81,3 +108,10 @@ jobs:
           name: 拾券 debug APK (build ${{ github.run_number }})
           files: app/build/outputs/apk/debug/app-debug.apk
           prerelease: true
+
+      - name: Publish release APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: release-${{ github.run_number }}
+          name: 拾券正式版 v1.0 (build ${{ github.run_number }})
+          files: app/build/outputs/apk/release/app-release.apk
