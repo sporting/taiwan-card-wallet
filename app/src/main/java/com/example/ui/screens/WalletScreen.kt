@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Screenshot
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material.icons.rounded.Style
@@ -125,6 +126,9 @@ fun WalletScreen(
     onTogglePin: (GiftCard) -> Unit,
     onMultiSelectModeChanged: (Boolean) -> Unit = {},
     onStartMultiCheckout: (List<String>) -> Unit,
+    isScreenScanRunning: Boolean = false,
+    screenScanSessionCount: Int = 0,
+    onLaunchScreenScan: () -> Unit = {},
     onLaunchCameraScan: () -> Unit,
     onLaunchScreenshotImport: () -> Unit,
     onLaunchSmsImport: () -> Unit,
@@ -210,6 +214,9 @@ fun WalletScreen(
                         onSearchQueryChanged = onSearchQueryChanged,
                         onBrandSelected = onBrandSelected,
                         onStatusFilterSelected = onStatusFilterSelected,
+                        isScreenScanRunning = isScreenScanRunning,
+                        screenScanSessionCount = screenScanSessionCount,
+                        onLaunchScreenScan = onLaunchScreenScan,
                         onLaunchCameraScan = onLaunchCameraScan,
                         onLaunchScreenshotImport = onLaunchScreenshotImport,
                         onLaunchSmsImport = onLaunchSmsImport
@@ -377,6 +384,11 @@ fun WalletScreen(
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
         ) {
             ImportHubSheetContent(
+                isScreenScanRunning = isScreenScanRunning,
+                onScreenScan = {
+                    onDismissImportSheet()
+                    onLaunchScreenScan()
+                },
                 onCameraScan = {
                     onDismissImportSheet()
                     onLaunchCameraScan()
@@ -417,6 +429,9 @@ private fun WalletHeaderSection(
     onSearchQueryChanged: (String) -> Unit,
     onBrandSelected: (String?) -> Unit,
     onStatusFilterSelected: (WalletStatusFilter) -> Unit,
+    isScreenScanRunning: Boolean,
+    screenScanSessionCount: Int,
+    onLaunchScreenScan: () -> Unit,
     onLaunchCameraScan: () -> Unit,
     onLaunchScreenshotImport: () -> Unit,
     onLaunchSmsImport: () -> Unit
@@ -534,6 +549,52 @@ private fun WalletHeaderSection(
                                 .weight(1f)
                                 .testTag("quick_sms_button")
                         )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onLaunchScreenScan)
+                            .testTag("hero_screen_scan_button"),
+                        color = if (isScreenScanRunning) {
+                            Color(0xFF059669).copy(alpha = 0.90f)
+                        } else {
+                            Color.White.copy(alpha = 0.13f)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (isScreenScanRunning) Color(0xFF6EE7B7) else Color(0xFF60A5FA).copy(alpha = 0.45f)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Screenshot,
+                                contentDescription = null,
+                                tint = if (isScreenScanRunning) Color.White else Color(0xFF93C5FD),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (isScreenScanRunning) {
+                                    val countSuffix = if (screenScanSessionCount > 0) "（已收 $screenScanSessionCount 張）" else ""
+                                    "螢幕即掃運作中$countSuffix · 點擊關閉"
+                                } else {
+                                    "開啟螢幕即掃懸浮按鈕（切 App 免截圖直接掃）"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
 
                     if (activeFilteredCount > 0) {
@@ -1282,6 +1343,8 @@ private fun CompactPhysicalGiftCard(
 
 @Composable
 private fun ImportHubSheetContent(
+    isScreenScanRunning: Boolean,
+    onScreenScan: () -> Unit,
     onCameraScan: () -> Unit,
     onScreenshotImport: () -> Unit,
     onSmsImport: () -> Unit,
@@ -1307,6 +1370,13 @@ private fun ImportHubSheetContent(
 
         Spacer(modifier = Modifier.height(6.dp))
 
+        ImportMethodRow(
+            icon = Icons.Rounded.Screenshot,
+            title = if (isScreenScanRunning) "關閉螢幕即掃懸浮按鈕" else "螢幕即掃懸浮按鈕（免截圖直接掃）",
+            subtitle = "開著 LINE / momo / 網頁票券，點一下懸浮球立即辨識收入票夾",
+            testTag = "sheet_screen_scan",
+            onClick = onScreenScan
+        )
         ImportMethodRow(
             icon = Icons.Rounded.PhotoLibrary,
             title = "從相簿多選截圖批量匯入（最多 20 張）",
@@ -1405,7 +1475,7 @@ private fun LoadingWalletBlock() {
             CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
             Spacer(modifier = Modifier.height(12.dp))
             Text(
-                text = "正在同步票券資料...",
+                text = "正在載入本機票券...",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1422,7 +1492,7 @@ private fun ErrorWalletBlock(message: String) {
     ) {
         Column(modifier = Modifier.padding(20.dp)) {
             Text(
-                text = "資料同步發生問題",
+                text = "載入本機資料發生問題",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.error
             )

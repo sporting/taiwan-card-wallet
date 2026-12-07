@@ -1,13 +1,19 @@
 package com.example
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -23,11 +29,14 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Insights
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -74,9 +83,13 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.capture.ScreenScanRequestActivity
+import com.example.capture.ScreenScanService
+import com.example.capture.ScreenScanState
 import com.example.data.local.LocalGiftCardRepository
 import com.example.data.local.WalletBackupCodec
 import com.example.data.local.WalletDatabase
+import com.example.widget.WalletWidgetProvider
 import com.example.data.model.CardStatus
 import com.example.data.model.ParsedVoucherDraft
 import com.example.data.model.SourcePlatformOption
@@ -92,6 +105,7 @@ import com.example.ui.screens.CheckoutCarouselScreen
 import com.example.ui.screens.InsightsScreen
 import com.example.ui.screens.ScannedBarcodeResult
 import com.example.ui.screens.ScannedFieldUpdate
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SmsImportScreen
 import com.example.ui.screens.WalletScreen
 import com.example.ui.theme.TWGiftCardTheme
@@ -108,6 +122,7 @@ import java.util.Locale
 
 private const val ROUTE_WALLET = "wallet"
 private const val ROUTE_INSIGHTS = "insights"
+private const val ROUTE_SETTINGS = "settings"
 private const val ROUTE_DETAIL = "detail/{cardId}"
 private const val ROUTE_ADD = "add"
 private const val ROUTE_EDIT = "edit/{cardId}"
@@ -119,17 +134,20 @@ private const val ROUTE_CHECKOUT = "checkout"
 class MainActivity : ComponentActivity() {
 
     private var incomingSharedText by mutableStateOf<String?>(null)
+    private var incomingOpenCardId by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        handleShareIntent(intent)
+        handleIncomingIntent(intent)
 
         setContent {
             TWGiftCardTheme {
                 LocalWalletApp(
                     sharedText = incomingSharedText,
-                    onSharedTextConsumed = { incomingSharedText = null }
+                    onSharedTextConsumed = { incomingSharedText = null },
+                    openCardId = incomingOpenCardId,
+                    onOpenCardIdConsumed = { incomingOpenCardId = null }
                 )
             }
         }
@@ -137,16 +155,24 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        handleShareIntent(intent)
+        handleIncomingIntent(intent)
     }
 
-    private fun handleShareIntent(intent: Intent?) {
+    private fun handleIncomingIntent(intent: Intent?) {
         if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
             val shared = intent.getStringExtra(Intent.EXTRA_TEXT)
             if (!shared.isNullOrBlank()) {
                 incomingSharedText = shared
             }
         }
+        val cardId = intent?.getStringExtra(EXTRA_OPEN_CARD_ID)
+        if (!cardId.isNullOrBlank()) {
+            incomingOpenCardId = cardId
+        }
+    }
+
+    companion object {
+        const val EXTRA_OPEN_CARD_ID = "extra_open_card_id"
     }
 }
 
@@ -154,7 +180,9 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun LocalWalletApp(
     sharedText: String?,
-    onSharedTextConsumed: () -> Unit
+    onSharedTextConsumed: () -> Unit,
+    openCardId: String?,
+    onOpenCardIdConsumed: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -167,7 +195,10 @@ private fun LocalWalletApp(
                 }
                 val database = WalletDatabase.getInstance(app.applicationContext)
                 WalletViewModel(
-                    repository = LocalGiftCardRepository(database)
+                    repository = LocalGiftCardRepository(
+                        database = database,
+                        onDataChanged = { WalletWidgetProvider.requestUpdate(app.applicationContext) }
+                    )
                 )
             }
         }
@@ -205,6 +236,62 @@ private fun LocalWalletApp(
     var pendingExportJson by remember { mutableStateOf<String?>(null) }
     var pendingImportRawJson by remember { mutableStateOf<String?>(null) }
     var pendingImportIsEncrypted by remember { mutableStateOf(false) }
+
+    // Screen-Scan floating tool state
+    val isScreenScanRunning by ScreenScanState.isRunning.collectAsStateWithLifecycle()
+    val screenScanSessionCount by ScreenScanState.sessionCapturedCount.collectAsStateWithLifecycle()
+    var showOverlayPermissionDialog by remember { mutableStateOf(false) }
+
+    val startScreenScanActivityNow: () -> Unit = {
+        context.startActivity(
+            ScreenScanRequestActivity.createLaunchIntent(
+                context = context,
+                moveToHomeOnStart = true,
+                toggleIfRunning = false
+            )
+        )
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        if (Settings.canDrawOverlays(context)) {
+            startScreenScanActivityNow()
+        } else {
+            showOverlayPermissionDialog = true
+        }
+    }
+
+    val overlaySettingsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { _ ->
+        if (Settings.canDrawOverlays(context)) {
+            startScreenScanActivityNow()
+        } else {
+            walletViewModel.postMessage("尚未開啟懸浮權限，您仍可選擇「用通知列掃描」")
+        }
+    }
+
+    val launchOrToggleScreenScan: () -> Unit = {
+        if (isScreenScanRunning) {
+            context.startService(ScreenScanService.createStopIntent(context))
+            walletViewModel.postMessage("已關閉螢幕即掃小工具")
+        } else {
+            val needsNotifPerm = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) != PackageManager.PERMISSION_GRANTED
+
+            if (needsNotifPerm) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else if (Settings.canDrawOverlays(context)) {
+                startScreenScanActivityNow()
+            } else {
+                showOverlayPermissionDialog = true
+            }
+        }
+    }
 
     val createBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -359,6 +446,15 @@ private fun LocalWalletApp(
         }
     }
 
+    // Open specific card detail when user taps a Screen-Scan result notification
+    LaunchedEffect(openCardId) {
+        if (!openCardId.isNullOrBlank()) {
+            walletViewModel.selectCard(openCardId)
+            onOpenCardIdConsumed()
+            navController.navigate("detail/$openCardId")
+        }
+    }
+
     LaunchedEffect(snackbarMessage) {
         snackbarMessage?.let { msg ->
             snackbarHostState.showSnackbar(msg)
@@ -366,7 +462,18 @@ private fun LocalWalletApp(
         }
     }
 
-    val isTopLevelRoute = currentRoute == ROUTE_WALLET || currentRoute == ROUTE_INSIGHTS
+    val pinHomeWidget: () -> Unit = {
+        val requested = WalletWidgetProvider.requestPinWidget(context)
+        if (requested) {
+            walletViewModel.postMessage("請在彈出視窗點擊「新增」即可釘選到桌面！")
+        } else {
+            walletViewModel.postMessage("請長按手機桌面空白處 →「小工具」→ 拖曳「拾券・螢幕即掃」")
+        }
+    }
+
+    val isTopLevelRoute = currentRoute == ROUTE_WALLET ||
+        currentRoute == ROUTE_INSIGHTS ||
+        currentRoute == ROUTE_SETTINGS
     val allCards = (cardsState as? UiState.Success)?.data ?: emptyList()
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -418,6 +525,26 @@ private fun LocalWalletApp(
                         },
                         label = { Text(stringResource(R.string.nav_insights)) }
                     )
+                    NavigationRailItem(
+                        selected = currentRoute == ROUTE_SETTINGS,
+                        onClick = {
+                            navController.navigate(ROUTE_SETTINGS) {
+                                popUpTo(ROUTE_WALLET)
+                                launchSingleTop = true
+                            }
+                        },
+                        icon = {
+                            Icon(
+                                imageVector = if (currentRoute == ROUTE_SETTINGS) {
+                                    Icons.Rounded.Settings
+                                } else {
+                                    Icons.Outlined.Settings
+                                },
+                                contentDescription = stringResource(R.string.nav_settings)
+                            )
+                        },
+                        label = { Text(stringResource(R.string.nav_settings)) }
+                    )
                 }
             }
 
@@ -436,6 +563,20 @@ private fun LocalWalletApp(
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onBackground
                                 )
+                            },
+                            actions = {
+                                if (currentRoute == ROUTE_WALLET) {
+                                    IconButton(
+                                        onClick = pinHomeWidget,
+                                        modifier = Modifier.testTag("topbar_pin_widget_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Widgets,
+                                            contentDescription = "加入桌面小工具",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
                             },
                             colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
                                 containerColor = MaterialTheme.colorScheme.background
@@ -489,6 +630,27 @@ private fun LocalWalletApp(
                                 },
                                 label = { Text(stringResource(R.string.nav_insights)) },
                                 modifier = Modifier.testTag("nav_tab_insights")
+                            )
+                            NavigationBarItem(
+                                selected = currentRoute == ROUTE_SETTINGS,
+                                onClick = {
+                                    navController.navigate(ROUTE_SETTINGS) {
+                                        popUpTo(ROUTE_WALLET)
+                                        launchSingleTop = true
+                                    }
+                                },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (currentRoute == ROUTE_SETTINGS) {
+                                            Icons.Rounded.Settings
+                                        } else {
+                                            Icons.Outlined.Settings
+                                        },
+                                        contentDescription = stringResource(R.string.nav_settings)
+                                    )
+                                },
+                                label = { Text(stringResource(R.string.nav_settings)) },
+                                modifier = Modifier.testTag("nav_tab_settings")
                             )
                         }
                     }
@@ -546,6 +708,9 @@ private fun LocalWalletApp(
                                         navController.navigate(ROUTE_CHECKOUT)
                                     }
                                 },
+                                isScreenScanRunning = isScreenScanRunning,
+                                screenScanSessionCount = screenScanSessionCount,
+                                onLaunchScreenScan = launchOrToggleScreenScan,
                                 onLaunchCameraScan = {
                                     activeScanTarget = null
                                     navController.navigate(ROUTE_SCANNER)
@@ -565,11 +730,20 @@ private fun LocalWalletApp(
                         composable(ROUTE_INSIGHTS) {
                             InsightsScreen(
                                 cardsState = cardsState,
-                                isSaving = isSaving,
                                 onCardClick = { card ->
                                     walletViewModel.selectCard(card.id)
                                     navController.navigate("detail/${card.id}")
-                                },
+                                }
+                            )
+                        }
+
+                        composable(ROUTE_SETTINGS) {
+                            SettingsScreen(
+                                cardsState = cardsState,
+                                isSaving = isSaving,
+                                isScreenScanRunning = isScreenScanRunning,
+                                onLaunchScreenScan = launchOrToggleScreenScan,
+                                onPinHomeWidget = pinHomeWidget,
                                 onRequestExportBackup = { passphrase ->
                                     walletViewModel.generateBackupJson(passphrase) { json ->
                                         pendingExportJson = json
@@ -873,6 +1047,44 @@ private fun LocalWalletApp(
                     replaceExisting = replaceExisting
                 ) {
                     pendingImportRawJson = null
+                }
+            }
+        )
+    }
+
+    if (showOverlayPermissionDialog) {
+        AlertDialog(
+            onDismissRequest = { showOverlayPermissionDialog = false },
+            title = { Text("開啟「懸浮掃螢幕按鈕」？") },
+            text = {
+                Text(
+                    text = "允許「顯示在其他應用程式上層」權限後，切到 LINE、momo、OPENPOINT 或網頁票券時，畫面上會出現一顆可拖曳的「掃螢幕」小按鈕，點一下就能直接掃進拾券，完全不用手動截圖。\n\n若不想開啟懸浮權限，也可以直接改用通知列上的「立即掃描螢幕」按鈕。"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showOverlayPermissionDialog = false
+                        val intent = Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:${context.packageName}")
+                        )
+                        overlaySettingsLauncher.launch(intent)
+                    },
+                    modifier = Modifier.testTag("grant_overlay_permission_button")
+                ) {
+                    Text("前往開啟懸浮權限")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showOverlayPermissionDialog = false
+                        startScreenScanActivityNow()
+                    },
+                    modifier = Modifier.testTag("skip_overlay_use_notification_button")
+                ) {
+                    Text("略過，用通知列掃描")
                 }
             }
         )

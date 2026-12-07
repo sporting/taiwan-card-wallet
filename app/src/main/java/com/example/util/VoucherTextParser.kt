@@ -41,7 +41,7 @@ object VoucherTextParser {
         RegexOption.IGNORE_CASE
     )
 
-    // Tier 3: Voucher title + denomination ("統一超商50元商品卡", "7-ELEVEN 虛擬商品卡 100元", "家樂福即享券$500")
+    // Tier 3: Voucher title + denomination ("統一超商50元商品卡", "7-ELEVEN 虛擬商品卡 100元", "萬家福即享券$500")
     private val titleDenominationRegex = Regex(
         """(?:商品卡|開心卡|禮物卡|即享券|禮券|抵用券|購物金|現金券)\s*(?:NT\$?|\$)?\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]{2,6})\s*元?|(?:NT\$?|\$)?\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]{2,6})\s*元\s*(?:虛擬)?(?:商品卡|開心卡|禮物卡|即享券|禮券|抵用券|購物金)""",
         RegexOption.IGNORE_CASE

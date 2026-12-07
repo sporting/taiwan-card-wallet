@@ -81,10 +81,10 @@ class VoucherTextParserTest {
     }
 
     @Test
-    fun `parses Edenred 1000 yuan Carrefour voucher with comma`() {
+    fun `parses Edenred 1000 yuan WanJiaFu voucher with comma`() {
         val ocrText = """
             Edenred 宜睿即享券
-            家樂福 好禮即享券
+            萬家福 好禮即享券
             面額：NT$1,000
             核銷碼：8842
         """.trimIndent()
@@ -92,8 +92,25 @@ class VoucherTextParserTest {
         val draft = VoucherTextParser.parseText(rawText = ocrText)
 
         assertEquals("carrefour", draft.brandId)
+        assertEquals("萬家福", com.example.data.model.TaiwanBrandCatalog.byId(draft.brandId).displayName)
         assertEquals(VoucherType.BALANCE, draft.voucherType)
         assertEquals(1000L, draft.amount)
         assertEquals("8842", draft.pinCode)
+    }
+
+    @Test
+    fun `maps legacy Carrefour voucher text to WanJiaFu brand`() {
+        val ocrText = """
+            Edenred 宜睿即享券
+            家樂福 好禮即享券
+            面額：NT$500
+        """.trimIndent()
+
+        val draft = VoucherTextParser.parseText(rawText = ocrText)
+
+        assertEquals("carrefour", draft.brandId)
+        assertEquals("萬家福", com.example.data.model.TaiwanBrandCatalog.byId(draft.brandId).displayName)
+        assertEquals(VoucherType.BALANCE, draft.voucherType)
+        assertEquals(500L, draft.amount)
     }
 }

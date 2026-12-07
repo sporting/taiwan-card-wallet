@@ -1,6 +1,6 @@
 {
   "name": "拾券",
-  "description": "簡約現代的台灣商品卡與電子禮券數位票夾，支援條碼掃描、截圖辨識、簡訊匯入、餘額追蹤與附帶防糾紛存證紀錄的親友分享功能。",
+  "description": "100% 離線本機儲存的台灣商品卡與電子票券數位票夾，支援免登入 Room 本機資料庫、手機桌面小工具與看螢幕即時掃碼、多截圖批次離線 OCR、7-ELEVEN 雙條碼、儲值餘額與物品兌換券、挑卡連刷結帳、AES-256 加密備份還原與本機分享存證紀錄。",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

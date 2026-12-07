@@ -41,31 +41,32 @@
   <main>
     <h1>拾券 隱私權政策</h1>
     <p class="meta">最後更新日期：2026 年 12 月 · 適用套件：<code>com.aistudio.twgiftcard.kxmrpq</code></p>
-    <p>歡迎使用「拾券」（以下稱「本應用程式」）。我們重視您的隱私權與票券資產安全，本政策說明本應用程式如何收集、使用、儲存及刪除您的資料。</p>
-    <h2>1. 我們收集的資料類型</h2>
+    <p>歡迎使用「拾券」（以下稱「本應用程式」）。我們重視您的隱私權與票券資產安全，本應用程式採 <strong>100% 離線本機儲存設計</strong>，不申請網路連線權限，亦不收集或上傳任何雲端資料。</p>
+    <h2>1. 本機儲存與不收集個資</h2>
     <ul>
-      <li><strong>帳號登入資訊：</strong>透過 Google 登入（Firebase Authentication）取得您的使用者識別碼（UID）、顯示名稱與電子郵件地址，僅用於建立與同步您的個人票夾。</li>
-      <li><strong>您主動儲存的票券資料：</strong>包含商家品牌、票券名稱、條碼內容、驗證碼（選填）、面額或兌換數量、有效期限、消費扣抵紀錄與親友分享存證紀錄，儲存於 Google Cloud Firestore 並以帳號權限嚴格隔離。</li>
+      <li><strong>無帳號與無雲端伺服器：</strong>本應用程式免登入即可使用，不收集姓名、電子郵件、使用者識別碼或任何個人身分資料。</li>
+      <li><strong>您主動儲存的票券資料：</strong>包含商家品牌、票券名稱、條碼內容、驗證碼（選填）、面額或兌換數量、有效期限、消費扣抵紀錄與親友分享存證紀錄，全數僅儲存於您裝置本機的 Room SQLite 資料庫中。</li>
     </ul>
-    <h2>2. 相機與相片存取（本機處理、不上傳影像）</h2>
+    <h2>2. 相機、相片與看螢幕即時掃碼（全程本機處理）</h2>
     <ul>
-      <li><strong>相機權限：</strong>僅於您主動點擊「相機掃描條碼」時啟用，影像全程於裝置本機即時解碼，不會錄影、存檔或上傳至伺服器。</li>
-      <li><strong>相簿截圖匯入：</strong>使用 Android 系統內建的零權限相片選擇器（Photo Picker），本應用程式僅能讀取您明確勾選的截圖，並於裝置本機完成條碼與文字辨識，原始截圖絕不上傳至雲端。</li>
+      <li><strong>相機權限：</strong>僅於您主動點擊「相機掃描條碼」時啟用，影像全程於裝置本機即時解碼，不會錄影、存檔或上傳。</li>
+      <li><strong>相簿截圖匯入：</strong>使用 Android 系統內建的零權限相片選擇器（Photo Picker），本應用程式僅讀取您明確勾選的截圖，並於裝置本機完成條碼與文字辨識。</li>
+      <li><strong>看螢幕即時掃碼：</strong>僅於您透過桌面小工具、懸浮球或快速設定圖磚主動授權與點擊擷取時，於本機記憶體即時辨識單幀螢幕畫面，完成後立即釋放，絕不留存錄影或上傳。</li>
     </ul>
-    <h2>3. 資料使用與第三方分享</h2>
-    <p>您的資料僅用於提供跨裝置雲端票夾同步與防糾紛分享存證功能。本應用程式不包含第三方廣告追蹤 SDK，亦不會販售、出租或向任何第三方提供您的票券條碼與個人資料。</p>
-    <h2>4. 帳號與雲端資料永久刪除</h2>
-    <p>您可以隨時於本應用程式內前往「統計 → 帳號設定 → <strong>永久刪除帳號與所有雲端資料</strong>」，一鍵永久清除您所有的商品卡、兌換券、交易紀錄、分享存證紀錄與 Firebase 登入帳號。刪除後資料無法復原。</p>
+    <h2>3. 本機加密備份與第三方分享</h2>
+    <p>本應用程式不包含任何網路連線權限或第三方廣告追蹤 SDK。換機時可透過「設定」匯出本機 <code>.json</code> 備份檔，並自由選擇以 <strong>AES-256-GCM + PBKDF2</strong> 密碼加密保存。</p>
+    <h2>4. 本機資料永久刪除</h2>
+    <p>您可以隨時於本應用程式內前往「設定 → <strong>清空全部本機資料</strong>」，一鍵永久清除您所有的商品卡、兌換券、交易與分享存證紀錄；移除本應用程式亦會清除所有本機資料。</p>
     <h2>5. 聯絡我們</h2>
-    <p>若您對本隱私權政策或資料安全有任何疑問，請透過 Google Play 商店開發者聯絡信箱與我們聯繫。</p>
+    <p>若您對本隱私權政策或資料安全有任何疑問，請透過開發者聯絡信箱與我們聯繫。</p>
     <hr class="divider" />
     <h1>Privacy Policy (English Summary)</h1>
     <p><strong>App Name:</strong> 拾券 (Package ID: <code>com.aistudio.twgiftcard.kxmrpq</code>)</p>
     <ul>
-      <li><strong>Data Collected:</strong> Google Sign-In identity (Firebase Auth UID, email, display name) and user-authored gift card / voucher entries, transaction logs, and share audit records stored privately per user in Google Cloud Firestore.</li>
-      <li><strong>On-Device Processing:</strong> Camera scanning and screenshot multi-import (via Android Photo Picker) perform barcode and text recognition strictly on-device. Raw photos and screenshots are never uploaded to our servers.</li>
-      <li><strong>No Data Selling:</strong> We do not sell, rent, or share user data with third parties or advertising networks.</li>
-      <li><strong>Account &amp; Data Deletion:</strong> Users can permanently delete their account and all associated cloud data directly inside the app under <em>Insights &gt; Account &gt; Permanently Delete Account &amp; Cloud Data</em>.</li>
+      <li><strong>100% Offline &amp; Zero Data Collection:</strong> No account sign-in is required and the app does not request the <code>INTERNET</code> permission. All gift cards, vouchers, transaction logs, and share audit records are stored exclusively in the local on-device Room SQLite database.</li>
+      <li><strong>On-Device Processing:</strong> Camera scanning, screenshot batch OCR (via Android Photo Picker), and opt-in Screen-Scan capture perform barcode and text recognition strictly on-device. Raw images are never saved or uploaded.</li>
+      <li><strong>Encrypted Local Backups:</strong> Users may export and import local <code>.json</code> backups with optional AES-256-GCM passphrase encryption under <em>Settings</em>.</li>
+      <li><strong>Data Deletion:</strong> Users can permanently clear all local data anytime inside the app under <em>Settings &gt; Clear All Local Data</em>, or by uninstalling the app.</li>
     </ul>
   </main>
 </body>

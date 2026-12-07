@@ -33,6 +33,9 @@ interface GiftCardDao {
     @Query("SELECT * FROM gift_cards WHERE id = :cardId LIMIT 1")
     suspend fun getCardByIdOnce(cardId: String): GiftCard?
 
+    @Query("SELECT * FROM gift_cards WHERE cardNumber = :cardNumber LIMIT 1")
+    suspend fun findByCardNumberOnce(cardNumber: String): GiftCard?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertCard(card: GiftCard)
 

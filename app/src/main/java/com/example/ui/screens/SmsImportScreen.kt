@@ -124,7 +124,7 @@ fun SmsImportScreen(
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
-                        text = "直接貼上 momo、蝦皮、LINE 禮物或宜睿即享券簡訊（支援 7-ELEVEN、全家、全聯、家樂福與民國／西元日期），App 會在手機本機自動擷取品牌、面額、序號與驗證碼。",
+                        text = "直接貼上 momo、蝦皮、LINE 禮物或宜睿即享券簡訊（支援 7-ELEVEN、全家、全聯、萬家福與民國／西元日期），App 會在手機本機自動擷取品牌、面額、序號與驗證碼。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )

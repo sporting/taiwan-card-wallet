@@ -10,13 +10,13 @@ import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * Pure JVM/Android zero-knowledge End-to-End Encryption (E2EE) engine.
+ * Pure JVM/Android local AES-256-GCM encryption engine for offline wallet backup files.
  *
  * Uses AES-256-GCM with random 96-bit IVs per ciphertext and PBKDF2WithHmacSHA256
  * (120,000 iterations) for passphrase key derivation.
  *
  * All raw keys and passphrases stay strictly on the user's device and are never
- * sent to Firebase in plaintext.
+ * uploaded or stored in plaintext.
  */
 object VaultCrypto {
     const val CIPHERTEXT_PREFIX = "enc:v1:"
@@ -194,8 +194,8 @@ object VaultCrypto {
     }
 
     /**
-     * Builds a zero-knowledge shared wallet invite token: "<INVITE_CODE>-<BASE64URL_KEY>".
-     * Only <INVITE_CODE> is ever sent to Firestore; <BASE64URL_KEY> travels directly between family members.
+     * Builds a composite invite token: "<INVITE_CODE>-<BASE64URL_KEY>".
+     * The <BASE64URL_KEY> segment stays purely client-side for out-of-band transfer.
      */
     fun formatEncryptedInviteToken(inviteCode: String, walletKey: ByteArray?): String {
         val cleanCode = inviteCode.trim().uppercase(Locale.US)

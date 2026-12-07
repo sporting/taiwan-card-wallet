@@ -27,8 +27,14 @@ data class BackupImportSummary(
     val shareLogCount: Int
 )
 
+sealed interface ScreenScanSaveOutcome {
+    data class Saved(val card: GiftCard) : ScreenScanSaveOutcome
+    data class Duplicate(val existingCard: GiftCard) : ScreenScanSaveOutcome
+}
+
 class LocalGiftCardRepository(
-    private val database: WalletDatabase
+    private val database: WalletDatabase,
+    private val onDataChanged: () -> Unit = {}
 ) {
     private val dao: GiftCardDao = database.giftCardDao()
     private val secureRandom = SecureRandom()
@@ -40,6 +46,49 @@ class LocalGiftCardRepository(
 
     fun observeShareLogs(cardId: String): Flow<List<ShareLog>> =
         dao.observeShareLogsForCard(cardId)
+
+    suspend fun saveScannedDraftIfNew(draft: ParsedVoucherDraft): Result<ScreenScanSaveOutcome> =
+        runCatching {
+            val cleanNumber = draft.cardNumber.trim()
+            require(cleanNumber.isNotEmpty()) { "畫面上未偵測到條碼序號" }
+
+            val existing = dao.findByCardNumberOnce(cleanNumber)
+            if (existing != null) {
+                return@runCatching ScreenScanSaveOutcome.Duplicate(existing)
+            }
+
+            val defaultAmt = if (draft.voucherType == VoucherType.ITEM_COUNT) 1L else 0L
+            val amount = if (draft.amount > 0L) draft.amount else defaultAmt
+            val brandName = draft.brandName.trim().ifBlank { "其他台灣商家" }
+            val title = draft.title.trim().ifBlank { "$brandName 票券" }.take(100)
+            val now = System.currentTimeMillis()
+            val card = GiftCard(
+                id = UUID.randomUUID().toString(),
+                brandId = draft.brandId.ifBlank { "other" },
+                brandName = brandName,
+                title = title,
+                cardNumber = cleanNumber.take(128),
+                pinCode = draft.pinCode.trim().take(32),
+                barcodeFormat = draft.barcodeFormat.code,
+                secondaryBarcode = draft.secondaryBarcode.trim().take(128),
+                secondaryBarcodeFormat = draft.secondaryBarcodeFormat.code,
+                voucherType = draft.voucherType.code,
+                unitLabel = draft.unitLabel.trim().ifBlank { "份" }.take(12),
+                initialBalance = amount,
+                remainingBalance = amount,
+                sourcePlatform = draft.sourcePlatform.code,
+                sourceUrl = draft.sourceUrl.trim().take(500),
+                expiresAtMillis = draft.expiresAtMillis.coerceAtLeast(0L),
+                status = CardStatus.ACTIVE.code,
+                pinned = false,
+                notes = draft.notes.trim().take(1000),
+                createdAtMillis = now,
+                updatedAtMillis = now
+            )
+            dao.upsertCard(card)
+            onDataChanged()
+            ScreenScanSaveOutcome.Saved(card)
+        }
 
     suspend fun addCard(
         brandId: String,
@@ -96,6 +145,7 @@ class LocalGiftCardRepository(
             updatedAtMillis = now
         )
         dao.upsertCard(card)
+        onDataChanged()
         card.id
     }
 
@@ -134,6 +184,7 @@ class LocalGiftCardRepository(
             )
         }
         dao.upsertCards(cards)
+        onDataChanged()
         cards.size
     }
 
@@ -185,6 +236,7 @@ class LocalGiftCardRepository(
             updatedAtMillis = System.currentTimeMillis()
         )
         dao.upsertCard(updated)
+        onDataChanged()
     }
 
     suspend fun recordBalanceChange(
@@ -224,6 +276,7 @@ class LocalGiftCardRepository(
             )
             dao.upsertTransaction(tx)
         }
+        onDataChanged()
     }
 
     suspend fun recordShareLog(
@@ -268,6 +321,7 @@ class LocalGiftCardRepository(
                 )
             }
         }
+        onDataChanged()
         log
     }
 
@@ -277,6 +331,7 @@ class LocalGiftCardRepository(
             pinned = pinned,
             updatedAtMillis = System.currentTimeMillis()
         )
+        onDataChanged()
     }
 
     suspend fun updateStatus(
@@ -290,10 +345,12 @@ class LocalGiftCardRepository(
             status = status.code,
             updatedAtMillis = System.currentTimeMillis()
         )
+        onDataChanged()
     }
 
     suspend fun deleteCard(cardId: String): Result<Unit> = runCatching {
         dao.deleteCardById(cardId)
+        onDataChanged()
     }
 
     suspend fun exportBackupJson(passphrase: String? = null): Result<String> =
@@ -330,6 +387,7 @@ class LocalGiftCardRepository(
                     dao.upsertShareLogs(payload.shareLogs)
                 }
             }
+            onDataChanged()
             BackupImportSummary(
                 cardCount = payload.cards.size,
                 transactionCount = payload.transactions.size,
@@ -340,6 +398,7 @@ class LocalGiftCardRepository(
 
     suspend fun clearAllLocalData(): Result<Unit> = runCatching {
         dao.deleteAllCards()
+        onDataChanged()
     }
 
     private fun generateReceiptCode(nowMillis: Long): String {

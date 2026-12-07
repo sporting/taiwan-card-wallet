@@ -568,12 +568,76 @@ object BarcodeHelper {
         imageUri: Uri
     ): Result<ParsedVoucherDraft> = withContext(Dispatchers.Default) {
         val bitmap = decodeScreenshotBitmap(context, imageUri)
-        val inputImage = if (bitmap != null) {
-            InputImage.fromBitmap(bitmap, 0)
-        } else {
-            InputImage.fromFilePath(context, imageUri)
+        if (bitmap != null) {
+            return@withContext analyzeVoucherBitmap(
+                bitmap = bitmap,
+                sourcePlatform = SourcePlatformOption.SCREENSHOT,
+                recycleBitmap = true
+            )
         }
 
+        // Fallback if ImageDecoder/BitmapFactory could not decode bitmap directly
+        val inputImage = InputImage.fromFilePath(context, imageUri)
+        val scannerOptions = BarcodeScannerOptions.Builder()
+            .setBarcodeFormats(Barcode.FORMAT_ALL_FORMATS)
+            .build()
+        val barcodeScanner = BarcodeScanning.getClient(scannerOptions)
+        val textRecognizer = TextRecognition.getClient(
+            ChineseTextRecognizerOptions.Builder().build()
+        )
+        try {
+            val barcodes = runCatching { barcodeScanner.process(inputImage).await() }
+                .getOrDefault(emptyList())
+            val ordered = barcodes.mapNotNull { b ->
+                val raw = b.rawValue?.trim().orEmpty()
+                if (raw.isBlank()) null
+                else DecodedBarcodeHit(
+                    rawValue = raw,
+                    format = mapMlKitFormat(b.format),
+                    detectedSymbology = "MLKIT_${b.format}",
+                    topY = b.boundingBox?.top ?: Int.MAX_VALUE,
+                    leftX = b.boundingBox?.left ?: Int.MAX_VALUE
+                )
+            }.distinctBy { it.rawValue }.sortedWith(compareBy({ it.topY }, { it.leftX }))
+
+            val recognizedText = runCatching { textRecognizer.process(inputImage).await().text }
+                .getOrDefault("")
+
+            if (ordered.isEmpty() && recognizedText.isBlank()) {
+                return@withContext Result.failure(
+                    IllegalStateException("這張圖片中未辨識到條碼或票券文字，請改用手動輸入或換一張較清晰的圖片。")
+                )
+            }
+
+            Result.success(
+                VoucherTextParser.parseText(
+                    rawText = recognizedText,
+                    defaultPlatform = SourcePlatformOption.SCREENSHOT,
+                    detectedBarcode = ordered.getOrNull(0)?.rawValue,
+                    detectedFormat = ordered.getOrNull(0)?.format,
+                    detectedSecondaryBarcode = ordered.getOrNull(1)?.rawValue,
+                    detectedSecondaryFormat = ordered.getOrNull(1)?.format
+                )
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "Screenshot analysis fallback failed", e)
+            Result.failure(e)
+        } finally {
+            barcodeScanner.close()
+            textRecognizer.close()
+        }
+    }
+
+    /**
+     * Runs the full 3-stage dual-barcode + Chinese OCR pipeline on an in-memory Bitmap
+     * (used by both screenshot import and live screen-capture widget).
+     */
+    suspend fun analyzeVoucherBitmap(
+        bitmap: Bitmap,
+        sourcePlatform: SourcePlatformOption = SourcePlatformOption.SCREENSHOT,
+        recycleBitmap: Boolean = true
+    ): Result<ParsedVoucherDraft> = withContext(Dispatchers.Default) {
+        val inputImage = InputImage.fromBitmap(bitmap, 0)
         val scannerOptions = BarcodeScannerOptions.Builder()
             .setBarcodeFormats(Barcode.FORMAT_ALL_FORMATS)
             .build()
@@ -596,30 +660,12 @@ object BarcodeHelper {
             }
 
             // Stage 1: Full-image ML Kit scan
-            if (bitmap != null) {
-                val fullMlHits = scanBitmapWithMlKit(barcodeScanner, bitmap)
-                mergeHits(fullMlHits.map { it.first })
-                fullMlHits.mapNotNullTo(detectedBoxes) { it.second }
-            } else {
-                val barcodes = runCatching { barcodeScanner.process(inputImage).await() }
-                    .getOrDefault(emptyList())
-                mergeHits(
-                    barcodes.mapNotNull { b ->
-                        val raw = b.rawValue?.trim().orEmpty()
-                        if (raw.isBlank()) null
-                        else DecodedBarcodeHit(
-                            rawValue = raw,
-                            format = mapMlKitFormat(b.format),
-                            detectedSymbology = "MLKIT_${b.format}",
-                            topY = b.boundingBox?.top ?: Int.MAX_VALUE,
-                            leftX = b.boundingBox?.left ?: Int.MAX_VALUE
-                        )
-                    }
-                )
-            }
+            val fullMlHits = scanBitmapWithMlKit(barcodeScanner, bitmap)
+            mergeHits(fullMlHits.map { it.first })
+            fullMlHits.mapNotNullTo(detectedBoxes) { it.second }
 
             // Stage 2: If < 2 barcodes found on bitmap, mask out detected barcode(s) and scan cropped bands above & below
-            if (bitmap != null && allHits.size < 2) {
+            if (allHits.size < 2) {
                 if (detectedBoxes.isNotEmpty()) {
                     val masked = bitmap.copy(Bitmap.Config.ARGB_8888, true)
                     val canvas = Canvas(masked)
@@ -642,10 +688,8 @@ object BarcodeHelper {
                         val anchor = detectedBoxes.first()
                         val anchorH = max(anchor.height(), 60)
                         val roiRanges = listOf(
-                            // Directly below Barcode 1 (e.g., 7-ELEVEN PayEasy / Edenred 2nd barcode)
                             anchor.bottom to min(bitmap.height, anchor.bottom + anchorH * 4),
                             (anchor.bottom + anchorH / 3) to min(bitmap.height, anchor.bottom + anchorH * 3),
-                            // Directly above in case ML Kit caught Barcode 2 first
                             max(0, anchor.top - anchorH * 4) to anchor.top
                         )
                         for ((roiTop, roiBottom) in roiRanges) {
@@ -663,7 +707,7 @@ object BarcodeHelper {
                     }
                 }
 
-                // Stage 3: Pure-pixel ZXing multi-band + tight horizontal strip sweep (catches dense Code 39 / Code 128 / ITF / Code 93)
+                // Stage 3: Pure-pixel ZXing multi-band + tight horizontal strip sweep
                 if (allHits.size < 2) {
                     val pixels = IntArray(bitmap.width * bitmap.height)
                     bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
@@ -675,7 +719,7 @@ object BarcodeHelper {
             val recognizedText = try {
                 textRecognizer.process(inputImage).await().text
             } catch (e: Exception) {
-                Log.w(TAG, "OCR failed on screenshot", e)
+                Log.w(TAG, "OCR failed on bitmap", e)
                 ""
             }
 
@@ -692,13 +736,13 @@ object BarcodeHelper {
 
             if (detectedValue.isNullOrBlank() && recognizedText.isBlank()) {
                 return@withContext Result.failure(
-                    IllegalStateException("這張截圖中未辨識到條碼或票券文字，請改用手動輸入或換一張較清晰的截圖。")
+                    IllegalStateException("畫面上未辨識到條碼或票券文字，請確認條碼清晰顯示後再試。")
                 )
             }
 
             val draft = VoucherTextParser.parseText(
                 rawText = recognizedText,
-                defaultPlatform = SourcePlatformOption.SCREENSHOT,
+                defaultPlatform = sourcePlatform,
                 detectedBarcode = detectedValue,
                 detectedFormat = detectedFormat,
                 detectedSecondaryBarcode = detectedSecondaryValue,
@@ -706,12 +750,14 @@ object BarcodeHelper {
             )
             Result.success(draft)
         } catch (e: Exception) {
-            Log.e(TAG, "Screenshot analysis failed", e)
+            Log.e(TAG, "Bitmap voucher analysis failed", e)
             Result.failure(e)
         } finally {
             barcodeScanner.close()
             textRecognizer.close()
-            bitmap?.recycle()
+            if (recycleBitmap && !bitmap.isRecycled) {
+                bitmap.recycle()
+            }
         }
     }
 }

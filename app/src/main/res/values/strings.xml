@@ -1,13 +1,16 @@
 <resources>
     <string name="app_name">拾券</string>
-    <string name="auth_title">拾券</string>
-    <string name="auth_subtitle">把散落的台灣商品卡與禮券，收進同一個俐落票夾</string>
-    <string name="auth_google_sign_in">使用 Google 帳號登入</string>
     <string name="nav_wallet">票夾</string>
-    <string name="nav_insights">統計與紀錄</string>
+    <string name="nav_insights">統計</string>
+    <string name="nav_settings">設定</string>
     <string name="action_add_card">新增票券</string>
     <string name="action_scan_camera">掃描條碼</string>
     <string name="action_import_screenshot">截圖辨識</string>
     <string name="action_import_sms">簡訊匯入</string>
     <string name="action_manual_add">手動建立</string>
+    <string name="widget_label">拾券・螢幕即掃</string>
+    <string name="widget_description">在桌面查看可用餘額，一鍵開啟螢幕即掃工具直接收納其他 App 的票券條碼</string>
+    <string name="widget_action_screen_scan">螢幕即掃</string>
+    <string name="widget_action_open_wallet">開票夾</string>
+    <string name="tile_screen_scan_label">拾券掃螢幕</string>
 </resources>

@@ -130,13 +130,13 @@ object TaiwanBrandCatalog {
         ),
         TaiwanBrand(
             id = "carrefour",
-            displayName = "家樂福",
-            shortBadge = "家樂福",
+            displayName = "萬家福",
+            shortBadge = "萬家福",
             category = "量販超市",
             primaryColor = Color(0xFF0B4F9C),
             secondaryColor = Color(0xFFD91E2A),
             accentColor = Color(0xFF53A3E8),
-            keywords = listOf("家樂福", "carrefour", "好禮即享券家樂福")
+            keywords = listOf("萬家福", "家樂福", "carrefour", "好禮即享券萬家福", "好禮即享券家樂福")
         ),
         TaiwanBrand(
             id = "starbucks",
