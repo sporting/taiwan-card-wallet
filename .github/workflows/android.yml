@@ -68,6 +68,7 @@ jobs:
           if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
             printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d ' \t\r\n' | base64 -d -i > my-upload-key.jks
             echo "Restored my-upload-key.jks from RELEASE_KEYSTORE_BASE64 secret"
+            sha256sum my-upload-key.jks
           else
             echo "::error::Missing RELEASE_KEYSTORE_BASE64 secret is not set"
             exit 1
