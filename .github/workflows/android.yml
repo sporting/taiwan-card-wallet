@@ -64,8 +64,9 @@ jobs:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
         run: |
+          echo "RELEASE_KEYSTORE_BASE64 length: $(printf '%s' "$RELEASE_KEYSTORE_BASE64" | wc -c) (expected 5728)"
           if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
-            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > my-upload-key.jks
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d ' \t\r\n' | base64 -d -i > my-upload-key.jks
             echo "Restored my-upload-key.jks from RELEASE_KEYSTORE_BASE64 secret"
           else
             echo "::error::Missing RELEASE_KEYSTORE_BASE64 secret is not set"
